@@ -24,3 +24,7 @@ chroma_db/
 .vercel
 output.txt
 
+book_api_collection.json
+.DS_Store
+app/.DS_Store
+implementionPlan.md

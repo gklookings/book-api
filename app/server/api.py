@@ -2,6 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, Form, Header, BackgroundTasks
+from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 import asyncio
 from pydantic import BaseModel
@@ -35,7 +36,12 @@ from app.langchain.motanabi import (
 
 from app.memory import service as memory_service
 
-from app.langchain.awards import store_awards_file, query_awards
+from app.langchain.awards import (
+    AwardsSyncError,
+    query_awards,
+    store_awards_file,
+    sync_awards_year,
+)
 
 from app.langchain.cinema import query_cinema
 
@@ -555,6 +561,55 @@ async def query_awards_model(question: str):
         return {"error": str(e), "status_code": 500}
 
 
+@app.post("/awards/sync")
+def sync_awards(
+    year: str,
+    sessiontoken: str | None = Header(default=None),
+):
+    """
+    Replace the awards collection's entries for one year with what the admin
+    API (ad_json_ibAwards_list.php) lists for it, following every page.
+
+    Headers:
+        Sessiontoken: <token>   (required; forwarded to the admin API)
+
+    Query params:
+        year: int               e.g. 2026
+
+    Response 200:
+        {"status": "success", "year": 2026, "pages_fetched": 1,
+         "total_reported": 18, "fetched": 18, "skipped_unpublished": 0,
+         "skipped_invalid": 0, "stored": 18, "winners": 16, "nominees": 2,
+         "replaced": 0, "status_code": 200}
+
+    Errors use the HTTP status and body {"error": message, "status_code": status}:
+        400 bad year, 401 no Sessiontoken, 404 the API listed no published
+        records (also what an invalid token gets; nothing is changed),
+        409 another sync running, 502 admin API failed, 500 anything else.
+    Declared sync so FastAPI runs it in its thread pool (HTTP + embedding work).
+    """
+
+    def _error(message: str, status_code: int) -> JSONResponse:
+        return JSONResponse(
+            status_code=status_code, content={"error": message, "status_code": status_code}
+        )
+
+    if not sessiontoken or not sessiontoken.strip():
+        return _error("Sessiontoken header is required.", 401)
+    year = (year or "").strip()
+    if not (year.isdigit() and 2000 <= int(year) <= 2100):
+        return _error("year must be a four-digit year, e.g. 2026", 400)
+
+    try:
+        result = sync_awards_year(int(year), sessiontoken.strip())
+    except AwardsSyncError as e:
+        return _error(str(e), e.status_code)
+    except Exception as e:
+        print(f"Awards sync failed: {e}")
+        return _error(str(e), 500)
+    return {"status": "success", **result, "status_code": 200}
+
+
 @app.post("/awards/upload")
 async def create_awards_model(
     file: UploadFile = Form(...),
@@ -571,6 +626,8 @@ async def create_awards_model(
         if status_code == 200:
             return {
                 "status": data["status"],
+                "entries": data["entries"],
+                "documents": data["documents"],
                 "status_code": status_code,
             }
         else:
