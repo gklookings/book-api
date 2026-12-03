@@ -92,6 +92,7 @@ def save_exchange(
     question: str,
     answer: str,
     metadata: Optional[dict] = None,
+    max_messages: int = _MAX_MESSAGES,
 ) -> None:
     """
     Persist a single Q+A exchange:
@@ -99,6 +100,9 @@ def save_exchange(
       2. If window > MAX_MESSAGES → drop oldest pair + LLM summarise
       3. UPSERT user_memory
       4. INSERT two rows into chat_history
+
+    `max_messages` is the rolling window size (messages, so twice the number
+    of Q+A pairs); a domain may keep more than the default.
 
     `metadata` is stored on the assistant's chat_history row: what the prose of
     an answer cannot carry, such as which books it was drawn from. A later turn
@@ -124,7 +128,7 @@ def save_exchange(
     message_count += 2
 
     # Rolling window: trim + summarise when over the limit
-    if len(recent) > _MAX_MESSAGES:
+    if len(recent) > max_messages:
         # Pop the oldest Q+A pair (2 messages)
         evicted_user = recent.pop(0)
         evicted_assistant = recent.pop(0)

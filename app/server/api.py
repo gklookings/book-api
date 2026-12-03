@@ -37,6 +37,8 @@ from app.langchain.motanabi import (
 from app.memory import service as memory_service
 
 from app.langchain.awards import (
+    MEMORY_DOMAIN as AWARDS_MEMORY_DOMAIN,
+    MEMORY_MAX_MESSAGES as AWARDS_MEMORY_MAX_MESSAGES,
     AwardsSyncError,
     query_awards,
     store_awards_file,
@@ -540,24 +542,92 @@ async def clear_memory(
 
 
 @app.get("/awards/answer")
-async def query_awards_model(question: str):
-    try:
-        data, status_code = query_awards(question)
+def query_awards_model(
+    question: str,
+    sessiontoken: str | None = Header(default=None),
+):
+    """
+    Answer a question about the Ibn Batuta awards.
 
-        if status_code == 200:
-            return {
-                "question": question,
-                "answer": data["answer"],
-                "context": data["context"],
-                "status_code": status_code,
-            }
-        else:
+    - Without Sessiontoken: a stateless answer.
+    - With Sessiontoken: the last 10 questions and answers of this session
+      (older ones summarised) go with the question, so follow-ups such as
+      "and the nominees that year?" work; the exchange is then saved.
+      DELETE /awards/memory starts a new conversation.
+
+    Declared sync so FastAPI runs it in its thread pool (DB + LLM work).
+    """
+    try:
+        sessiontoken = (sessiontoken or "").strip() or None
+        history = ""
+        if sessiontoken:
+            history = memory_service.load_context(
+                session_token=sessiontoken, domain=AWARDS_MEMORY_DOMAIN
+            )
+
+        data, status_code = query_awards(question, history)
+        if status_code != 200:
             return {
                 "error": data.get("error", "An error occurred"),
                 "status_code": status_code,
             }
+
+        if sessiontoken:
+            try:
+                memory_service.save_exchange(
+                    session_token=sessiontoken,
+                    domain=AWARDS_MEMORY_DOMAIN,
+                    question=question,
+                    answer=data["answer"],
+                    max_messages=AWARDS_MEMORY_MAX_MESSAGES,
+                )
+            except Exception as e:
+                # The answer is still good; only the memory of it is lost.
+                print(f"Awards memory save failed: {e}")
+
+        return {
+            "question": question,
+            "answer": data["answer"],
+            "context": data["context"],
+            "domain": AWARDS_MEMORY_DOMAIN,
+            "hasMemory": bool(sessiontoken),
+            "status_code": status_code,
+        }
     except Exception as e:
         print(f"An error occurred: {e}")
+        return {"error": str(e), "status_code": 500}
+
+
+@app.delete("/awards/memory")
+def clear_awards_memory(sessiontoken: str | None = Header(default=None)):
+    """
+    Clear the awards chat history for this session (same as
+    DELETE /memory?domain=awards). Call it when the user starts a new chat.
+
+    Headers:
+        Sessiontoken: <token>   (required)
+
+    Response:
+        {"status": "cleared", "session_token": "...", "domain": "awards",
+         "memory_deleted": 1, "history_deleted": 12}
+    """
+    if not sessiontoken or not sessiontoken.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Sessiontoken header is required to clear memory.",
+        )
+    try:
+        result = memory_service.clear_session(
+            session_token=sessiontoken.strip(), domain=AWARDS_MEMORY_DOMAIN
+        )
+        return {
+            "status": "cleared",
+            "session_token": sessiontoken.strip(),
+            "domain": AWARDS_MEMORY_DOMAIN,
+            "memory_deleted": result["memory_deleted"],
+            "history_deleted": result["history_deleted"],
+        }
+    except Exception as e:
         return {"error": str(e), "status_code": 500}
 
 

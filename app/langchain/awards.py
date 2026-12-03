@@ -34,6 +34,11 @@ SIMILAR_K = 20
 # Entries returned to the caller as "context" (citations).
 CONTEXT_K = 10
 
+# Chat memory (app.memory) for callers that send a Sessiontoken: the last 10
+# questions with their answers verbatim, older ones folded into a summary.
+MEMORY_DOMAIN = "awards"
+MEMORY_MAX_MESSAGES = 20
+
 text_splitter = RecursiveCharacterTextSplitter(
     chunk_size=1000,  # chunk size (characters)
     chunk_overlap=200,  # chunk overlap (characters)
@@ -288,7 +293,11 @@ Rules:
 - When a question asks about a year after the latest year in the data, say there is no data for that year yet and name the latest year available.
 - Answer in the language of the question. Keep book titles as written in the data.
 - If the data does not contain the answer, say you do not have that information.
+- Use CONVERSATION HISTORY only to understand what a follow-up question refers to ("that year", "his other books", "and the nominees?"). Take every fact from the data, never from earlier answers.
 - Be concise.
+
+CONVERSATION HISTORY:
+{history}
 
 SUMMARY:
 {summary}
@@ -304,10 +313,22 @@ OTHER TEXT FROM THE AWARDS FILE:
 )
 
 
-def _select_entries(question: str, entries: List[Dict], similar: List[Document]) -> List[Dict]:
+def _question_years(question: str, history: str) -> set:
+    """
+    Years the question asks about; a follow-up that names none ("who were
+    the nominees?") keeps the years of the previous question.
+    """
+    years = awards_parser.years_in(question)
+    if not years and history:
+        previous = [line for line in history.splitlines() if line.startswith("User: ")]
+        if previous:
+            years = awards_parser.years_in(previous[-1])
+    return set(years)
+
+
+def _select_entries(years: set, entries: List[Dict], similar: List[Document]) -> List[Dict]:
     if len(entries) <= MAX_FULL_CONTEXT_ENTRIES:
         return entries
-    years = set(awards_parser.years_in(question))
     picked = [e for e in entries if e["year"] in years]
     for doc in similar:
         entry = awards_parser.entry_from_metadata(doc.metadata)
@@ -316,7 +337,12 @@ def _select_entries(question: str, entries: List[Dict], similar: List[Document])
     return picked
 
 
-def query_awards(question: str):
+def query_awards(question: str, conversation_history: str = ""):
+    """
+    Answer a question about the awards. `conversation_history` is the text
+    app.memory.service.load_context returns for the caller's session ("" for
+    a stateless question).
+    """
     try:
         store = get_vector_store()
         entries = load_entries(store)
@@ -327,8 +353,10 @@ def query_awards(question: str):
             if d.metadata.get("type") != awards_parser.ENTRY_TYPE
         ]
 
-        selected = _select_entries(question, entries, similar)
+        years = _question_years(question, conversation_history)
+        selected = _select_entries(years, entries, similar)
         messages = PROMPT.format_messages(
+            history=conversation_history or "none",
             summary=awards_parser.summarize(entries),
             entries="\n".join(awards_parser.entry_to_text(e) for e in selected) or "none",
             other_text="\n\n".join(other_text[:5]) or "none",
@@ -337,7 +365,6 @@ def query_awards(question: str):
         answer = get_llm().invoke(messages).content
 
         # Citations: entries for the years asked about, then the closest matches.
-        years = set(awards_parser.years_in(question))
         context = [awards_parser.entry_to_document(e) for e in entries if e["year"] in years]
         context += [d for d in similar if d not in context][: max(CONTEXT_K - len(context), 0)]
 
