@@ -3,7 +3,7 @@ import os
 import threading
 import uuid
 from functools import lru_cache
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import requests
 from dotenv import load_dotenv
@@ -294,16 +294,23 @@ Rules:
 - Answer in the language of the question. Keep book titles as written in the data.
 - If the data does not contain the answer, say you do not have that information.
 - Use CONVERSATION HISTORY only to understand what a follow-up question refers to ("that year", "his other books", "and the nominees?"). Take every fact from the data, never from earlier answers.
-- Be concise.
+- A question that names no year but means one ("that year", "the same year", "how many winners?" in a follow-up) is about YEAR IN FOCUS.
+- For an author's entries, or authors who appear more than once or in several years, use AUTHOR INDEX: it is complete, so check every author asked about against it.
+- Be concise. Write for the reader: never mention the sections below (SUMMARY, ENTRIES, YEAR IN FOCUS, AUTHOR INDEX, CONVERSATION HISTORY) by name. When a question needs a year and none is known, ask which year they mean.
 
 CONVERSATION HISTORY:
 {history}
+
+YEAR IN FOCUS: {year_focus}
 
 SUMMARY:
 {summary}
 
 ENTRIES (status | year | award | category | book | author):
 {entries}
+
+AUTHOR INDEX (authors with more than one entry):
+{author_index}
 
 OTHER TEXT FROM THE AWARDS FILE:
 {other_text}""",
@@ -313,17 +320,30 @@ OTHER TEXT FROM THE AWARDS FILE:
 )
 
 
-def _question_years(question: str, history: str) -> set:
+def _question_years(question: str, history: str) -> Tuple[set, bool]:
     """
-    Years the question asks about; a follow-up that names none ("who were
-    the nominees?") keeps the years of the previous question.
+    Years the question asks about, and whether they came from the history: a
+    follow-up that names none ("that year", "the same year") keeps the years
+    of the latest earlier question that named one.
     """
     years = awards_parser.years_in(question)
-    if not years and history:
-        previous = [line for line in history.splitlines() if line.startswith("User: ")]
-        if previous:
-            years = awards_parser.years_in(previous[-1])
-    return set(years)
+    if years or not history:
+        return set(years), False
+    previous = [line for line in history.splitlines() if line.startswith("User: ")]
+    for line in reversed(previous):
+        years = awards_parser.years_in(line)
+        if years:
+            return set(years), True
+    return set(), False
+
+
+def _year_focus(years: set, from_history: bool) -> str:
+    if not years:
+        return "none"
+    listed = ", ".join(map(str, sorted(years)))
+    if from_history:
+        return f"{listed} (the question names no year; the conversation is about this year)"
+    return listed
 
 
 def _select_entries(years: set, entries: List[Dict], similar: List[Document]) -> List[Dict]:
@@ -353,10 +373,12 @@ def query_awards(question: str, conversation_history: str = ""):
             if d.metadata.get("type") != awards_parser.ENTRY_TYPE
         ]
 
-        years = _question_years(question, conversation_history)
+        years, from_history = _question_years(question, conversation_history)
         selected = _select_entries(years, entries, similar)
         messages = PROMPT.format_messages(
             history=conversation_history or "none",
+            year_focus=_year_focus(years, from_history),
+            author_index=awards_parser.author_index(entries),
             summary=awards_parser.summarize(entries),
             entries="\n".join(awards_parser.entry_to_text(e) for e in selected) or "none",
             other_text="\n\n".join(other_text[:5]) or "none",

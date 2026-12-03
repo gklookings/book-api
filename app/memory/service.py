@@ -98,8 +98,7 @@ def save_exchange(
     Persist a single Q+A exchange:
       1. Append to rolling window (recent_messages)
       2. If window > MAX_MESSAGES → drop oldest pair + LLM summarise
-      3. UPSERT user_memory
-      4. INSERT two rows into chat_history
+      3. UPSERT user_memory and INSERT two chat_history rows (one transaction)
 
     `max_messages` is the rolling window size (messages, so twice the number
     of Q+A pairs); a domain may keep more than the default.
@@ -139,18 +138,15 @@ def save_exchange(
             answer=evicted_assistant["content"],
         )
 
-    # Persist memory
-    repository.upsert_memory(
+    # Persist memory and append to the full history log, in one transaction
+    repository.save_exchange(
         session_token=session_token,
         domain=domain,
         recent_messages=recent,
         message_count=message_count,
         summary=summary,
+        history_rows=[("user", question, None), ("assistant", answer, metadata)],
     )
-
-    # Append to full history log
-    repository.append_chat_history(session_token, domain, "user", question)
-    repository.append_chat_history(session_token, domain, "assistant", answer, metadata)
 
 
 # ── Internal helpers ──────────────────────────────────────────────────────────

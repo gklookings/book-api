@@ -6,11 +6,25 @@ from app.memory import service
 
 
 class QuestionYearsTest(unittest.TestCase):
-    def test_follow_up_keeps_previous_years(self):
-        history = "User: who won in 2026?\nAssistant: In 2025 and 2026 ...\nUser: list the winners of 2024\nAssistant: ..."
-        self.assertEqual(awards._question_years("how many nominees that year?", history), {2024})
-        self.assertEqual(awards._question_years("and in 2025?", history), {2025})
-        self.assertEqual(awards._question_years("how many nominees that year?", ""), set())
+    HISTORY = (
+        "User: who won the Diaries Award in 2026?\nAssistant: ...\n"
+        "User: did any of those winners appear in earlier years?\n"
+        "Assistant: Farouq Yousef won in 2007 and 2020; Qasim Wahab in 2006."
+    )
+
+    def test_follow_up_uses_latest_question_naming_a_year(self):
+        # The last question names no year and the last answer names several:
+        # the conversation is still about 2026.
+        self.assertEqual(awards._question_years("كم عدد الفائزين في نفس السنة؟", self.HISTORY), ({2026}, True))
+        self.assertIn("conversation is about", awards._year_focus({2026}, True))
+
+    def test_question_year_wins(self):
+        self.assertEqual(awards._question_years("and in 2025?", self.HISTORY), ({2025}, False))
+        self.assertEqual(awards._year_focus({2025}, False), "2025")
+
+    def test_no_year_anywhere(self):
+        self.assertEqual(awards._question_years("how many nominees that year?", ""), (set(), False))
+        self.assertEqual(awards._year_focus(set(), False), "none")
 
 
 class RollingWindowTest(unittest.TestCase):
@@ -23,7 +37,7 @@ class RollingWindowTest(unittest.TestCase):
              mock.patch.object(service, "_summarise", return_value="S") as summarise:
             repo.get_memory.return_value = memory
             service.save_exchange("tok", "awards", "new q", "new a", max_messages=max_messages)
-        return repo.upsert_memory.call_args.kwargs, summarise
+        return repo.save_exchange.call_args.kwargs, summarise
 
     def test_awards_keeps_ten_pairs(self):
         saved, summarise = self._save(existing_pairs=9, max_messages=awards.MEMORY_MAX_MESSAGES)

@@ -123,3 +123,26 @@ class YearsInTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuthorIndexTest(unittest.TestCase):
+    def test_repeat_authors_only(self):
+        from app.langchain.components.awards_parser import author_index
+
+        def entry(author, year, status, title):
+            return {"title": title, "author": author, "author_ar": "", "status": status,
+                    "award": "Ibn Batuta", "category": "Diaries Award", "year": year}
+
+        index = author_index([
+            entry("Farouq Yousef", 2026, "winner", "b"),
+            entry("Farouq Yousef ", 2007, "winner", "a"),
+            entry("farouq yousef", 2017, "nominee", "c"),
+            entry("Osama Alaysa", 2026, "winner", "d"),
+        ])
+        self.assertIn("- Farouq Yousef: 3 entries, 2 wins. 2007 Winner, Diaries Award: a; "
+                      "2017 Nominee, Diaries Award: c; 2026 Winner, Diaries Award: b", index)
+        self.assertNotIn("Osama", index)
+        self.assertIn("Authors not listed here have exactly one entry", index)
+        self.assertIn("Authors who won more than once: 1 (Farouq Yousef)", summarize([
+            entry("Farouq Yousef", 2026, "winner", "b"), entry("Farouq Yousef", 2007, "winner", "a"),
+            entry("Osama Alaysa", 2026, "winner", "d")]))

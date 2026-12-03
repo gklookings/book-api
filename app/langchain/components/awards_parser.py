@@ -197,6 +197,47 @@ def build_documents(pages: List[str], text_splitter=None) -> List[Document]:
     return documents
 
 
+def author_key(entry: Dict) -> str:
+    """The same author across entries: the API spells each author one way."""
+    name = entry.get("author") or entry.get("author_ar") or ""
+    return re.sub(r"\s+", " ", name).strip(" .,").lower()
+
+
+def _authors(entries: List[Dict]) -> Dict[str, List[Dict]]:
+    by_author = defaultdict(list)
+    for e in entries:
+        if author_key(e):
+            by_author[author_key(e)].append(e)
+    return by_author
+
+
+def author_index(entries: List[Dict]) -> str:
+    """
+    Every author with more than one entry and all of their entries, so
+    cross-year questions ("did any 2026 winner win before?") need no scan
+    of the whole list.
+    """
+    lines = []
+    for group in _authors(entries).values():
+        if len(group) < 2:
+            continue
+        group = sorted(group, key=lambda e: e["year"])
+        first = group[0]
+        name = (first["author"] or first.get("author_ar") or "").strip()
+        if first.get("author_ar") and first["author_ar"] != name:
+            name = f"{name} ({first['author_ar']})"
+        wins = sum(e["status"] == "winner" for e in group)
+        items = "; ".join(
+            f"{e['year']} {'Winner' if e['status'] == 'winner' else 'Nominee'}, "
+            f"{e['category']}: {e['title'] or 'untitled'}"
+            for e in group
+        )
+        lines.append(f"- {name}: {len(group)} entries, {wins} wins. {items}")
+    if not lines:
+        return "Every author has exactly one entry."
+    return "\n".join(sorted(lines)) + "\nAuthors not listed here have exactly one entry in the data."
+
+
 def summarize(entries: List[Dict]) -> str:
     """Exact counts the LLM should quote instead of counting entries itself."""
     if not entries:
@@ -214,7 +255,12 @@ def summarize(entries: List[Dict]) -> str:
         by_year[e["year"]][e["status"]] += 1
         by_category[e["category"]][e["status"]] += 1
 
-    winning_authors = {e["author"] for e in winners if e["author"]}
+    winning_authors = {author_key(e) for e in winners if author_key(e)}
+    repeat_winners = sorted(
+        group[0]["author"] or group[0].get("author_ar") or ""
+        for group in _authors(winners).values()
+        if len(group) > 1
+    )
 
     lines = [
         f"Award(s): {', '.join(awards)}",
@@ -224,6 +270,8 @@ def summarize(entries: List[Dict]) -> str:
         f"Total winners (books that won): {len(winners)}",
         f"Total nominees (nominated, did not win): {len(nominees)}",
         f"Distinct winning authors: {len(winning_authors)}",
+        f"Authors who won more than once: {len(repeat_winners)}"
+        + (f" ({', '.join(repeat_winners)})" if repeat_winners else ""),
         "",
         "Per year (winners / nominees):",
     ]
