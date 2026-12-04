@@ -35,3 +35,13 @@ class NormalizeArabicTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LifeEventQuestionTest(unittest.TestCase):
+    def test_death_birth_and_burial_questions(self):
+        from app.langchain.alwaraq_lib.normalize import is_life_event_question
+        for q in ("متى توفي ابن سينا؟", "ومتى تُوُفِّيَ؟", "وأين دفن؟", "متى وُلد المتنبي؟",
+                  "When did he die?", "Where was Ibn Battuta born?"):
+            self.assertTrue(is_life_event_question(q), q)
+        for q in ("ما هي معلومات الكتاب؟", "ماذا قال عن مدينة الزيتون؟", "ما الولد الصالح؟", "Who was Ibn Sina?"):
+            self.assertFalse(is_life_event_question(q), q)

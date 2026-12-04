@@ -85,6 +85,18 @@ class RouteBooksTest(unittest.TestCase):
         self.assertEqual(len(books), 3)
         self.assertEqual(kw.call_args.args[0], ["الصين", "مدينة الزيتون"])  # titles not scanned
 
+    def test_keep_vector_top_survives_a_list_full_of_pinned_books(self):
+        # A question about Ibn Sina pins the books he wrote; the biography that
+        # answers "when did he die?" is only the top vector hit.
+        with mock.patch.object(retrieval, "get_catalogue", return_value=[]), \
+             mock.patch.object(retrieval, "_safe_fetch_all", return_value=[]), \
+             mock.patch.object(retrieval, "keyword_route", return_value=[]), \
+             mock.patch.object(retrieval, "vector_route", return_value=["102", "511", "9"]):
+            v1 = retrieval.route_books(["[0]"], [], [], top_n=2, pinned=["30", "8"])
+            v2 = retrieval.route_books(["[0]"], [], [], top_n=2, pinned=["30", "8"], keep_vector_top=2)
+        self.assertEqual(v1, ["30", "8"])                 # default: unchanged
+        self.assertEqual(v2, ["30", "8", "102", "511"])   # pinned first, then the top vector books
+
     def test_works_without_catalogue_or_profiles(self):
         with mock.patch.object(retrieval, "get_catalogue", return_value=[]), \
              mock.patch.object(retrieval, "_safe_fetch_all", return_value=[]), \
@@ -167,7 +179,9 @@ class KeywordSearchBooksTest(unittest.TestCase):
             retrieval.keyword_search_books(["3066"], ["أمريكا"], 10)
         sql, params = fa.call_args.args
         self.assertIn("%اميركه%", params)
-        self.assertIn("ILIKE", sql)  # Latin titles are matched whatever the casing
+        # Arabic has no case: plain LIKE matches the same rows, far faster than ILIKE.
+        self.assertIn("text_normalized LIKE", sql)
+        self.assertNotIn("ILIKE", sql)
 
     def test_matching_is_case_insensitive(self):
         with mock.patch.object(retrieval.search_index, "is_ready", return_value=False), \

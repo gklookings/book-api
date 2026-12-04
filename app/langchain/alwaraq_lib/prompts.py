@@ -1,5 +1,7 @@
 """
-Prompts for Ask Alwaraq. All prompts ask for a single JSON object.
+Prompts for Ask Alwaraq. All prompts ask for a single JSON object, except the
+*_STREAM_PROMPTs (response_version=2), which ask for readable prose first so it
+can be shown while it is written, then STREAM_DELIMITER, then the JSON.
 """
 
 UNDERSTAND_PROMPT = """You are the query-analysis step of "Ask Alwaraq", a research assistant over a library of classical Arabic books (history, travel, geography, poetry, adab, lexicons).
@@ -129,6 +131,66 @@ Return a JSON object with exactly this shape:
 }}
 Citations are welcome where a line leans on a passage, but they are not required here. JSON only."""
 
+# ── Streaming variants (response_version=2) ──────────────────────────────────
+# Same rules, word for word, as the JSON prompts above; only the reply format
+# differs. The prose part is streamed to the reader as it is written.
+
+STREAM_DELIMITER = "<<<CITATIONS>>>"
+_JSON_SHAPE_HEADER = "Return a JSON object with exactly this shape:"
+
+COMPOSE_STREAM_PROMPT = COMPOSE_PROMPT.split(_JSON_SHAPE_HEADER)[0] + """Reply in two parts.
+
+PART 1: the answer for the reader, IN {answer_language_name} (the passages may be in another language; quotes stay as written), 2–5 sentences of plain prose with inline markers like [P3] after each point they support. No JSON, no headings, no markdown, no "Part 1" label. If the passages do not answer the question, say briefly what was and wasn't found.
+
+Then a line containing only """ + STREAM_DELIMITER + """
+
+PART 2: a JSON object with exactly this shape:
+{{
+  "no_evidence": false,
+  "sections": [
+    {{
+      "heading": "short heading",
+      "claims": [
+        {{
+          "text": "one claim, in your words",
+          "citations": ["P3"],
+          "quotes": [{{"passage": "P3", "text": "verbatim quote from P3"}}],
+          "uncertain": false,
+          "disputed": false
+        }}
+      ]
+    }}
+  ],
+  "disagreements": [{{"topic": "what the sources disagree on", "citations": ["P2", "P5"]}}],
+  "follow_ups": ["up to 3 short follow-up questions the reader could ask next"]
+}}
+Headings, claims and follow-ups are written in {answer_language_name} too."""
+
+COMPOSITION_STREAM_PROMPT = COMPOSITION_PROMPT.split(_JSON_SHAPE_HEADER)[0] + """Reply in two parts.
+
+PART 1: the piece the reader asked for, IN {answer_language_name}, in their requested shape and length, as plain prose. No JSON, no headings, no "Part 1" label. If the passages are too thin to write anything honest, say what you would need.
+
+Then a line containing only """ + STREAM_DELIMITER + """
+
+PART 2: a JSON object with exactly this shape:
+{{
+  "no_evidence": false,
+  "sections": [
+    {{
+      "heading": "short heading, or an empty string",
+      "claims": [
+        {{
+          "text": "a supporting line, if the piece needs more than PART 1",
+          "citations": ["P3"],
+          "quotes": [{{"passage": "P3", "text": "verbatim quote from P3"}}]
+        }}
+      ]
+    }}
+  ],
+  "follow_ups": ["up to 3 short follow-up questions the reader could ask next"]
+}}
+Citations are welcome where a line leans on a passage, but they are not required here."""
+
 NO_MATERIAL_MESSAGE = {
     "ar": "لم يُعثر في هذا الكتاب على نص كافٍ لكتابة ما طلبته.",
     "en": "There was not enough text from this book to write what you asked for.",
@@ -164,14 +226,37 @@ def books_block(books: list[dict]) -> str:
     return "\n".join(dict.fromkeys(lines)) or "- (no catalogue entry)"
 
 
-def format_passages(passages: list[dict], label_key: str = "label", max_chars: int = 1200) -> str:
+def _excerpt(text: str, max_chars: int, focus_terms: list[str] | None) -> str:
+    """
+    At most max_chars of `text`. With focus_terms, the window is placed around
+    the first term found rather than at the start, so a short excerpt still
+    shows the part of the passage the question is about.
+    """
+    if len(text) <= max_chars:
+        return text
+    start = 0
+    if focus_terms:
+        from app.langchain.alwaraq_lib.normalize import normalize_arabic
+
+        # normalize_arabic only deletes diacritics/tatweel and swaps letters, so a
+        # position in the normalized text maps back proportionally.
+        norm = normalize_arabic(text)
+        hits = [i for i in (norm.find(normalize_arabic(t)) for t in focus_terms if t) if i >= 0]
+        if hits:
+            pos = int(min(hits) * len(text) / max(1, len(norm)))
+            start = max(0, min(pos - max_chars // 4, len(text) - max_chars))
+    excerpt = text[start : start + max_chars]
+    return ("… " if start else "") + excerpt + (" …" if start + max_chars < len(text) else "")
+
+
+def format_passages(
+    passages: list[dict], label_key: str = "label", max_chars: int = 1200, focus_terms: list[str] | None = None
+) -> str:
     blocks = []
     for p in passages:
         where = f"from the library book: {p.get('book_title') or p.get('document_id')}"
         if p.get("page") is not None:
             where = f"{where}, vol. {p.get('volume') or '-'}, p. {p['page']}"
-        text = p["text"]
-        if len(text) > max_chars:
-            text = text[:max_chars] + " …"
+        text = _excerpt(p["text"], max_chars, focus_terms)
         blocks.append(f"[{p[label_key]}] ({where})\n{text}")
     return "\n\n".join(blocks)

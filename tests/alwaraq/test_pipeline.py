@@ -67,6 +67,10 @@ class _PipelineBase(unittest.TestCase):
             mock.patch.object(retrieval, "book_exists", return_value=True),
             mock.patch.object(retrieval, "embed", return_value=[[0.0] * 768]),
             mock.patch.object(alwaraq, "_log_query", return_value="qid-1"),
+            mock.patch.object(alwaraq, "_new_query_id", return_value="qid-1"),
+            # Log and memory are written after the reply, on a writer thread; run
+            # them inline here so the tests can see them.
+            mock.patch.object(alwaraq, "_after_reply", side_effect=lambda fn, *a, **kw: fn(*a)),
             mock.patch.object(alwaraq.search_index, "maybe_sync_in_background"),
             mock.patch.object(alwaraq.book_names, "request_names"),
         ]

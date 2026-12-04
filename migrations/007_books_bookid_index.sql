@@ -1,0 +1,25 @@
+-- Migration: 007_books_bookid_index.sql
+-- Purpose: `books` (≈600k chunks, 18 GB) has no index on bookid, so every
+--          "chunks of these books" query reads the whole table:
+--            - Ask Alwaraq: book_exists, vector_search_books (per-book search),
+--              building book profiles
+--            - /chromadb/answer: WHERE bookid = %s ORDER BY embedding <=> ...
+--          Measured 2026-12-04 (server side, warm cache): one book's chunks
+--          266 ms, an unknown book 465 ms, 8 books 556 ms — all full scans.
+--
+-- Safety:
+--   - Only adds an index. No query returns different rows: the planner just
+--     stops scanning the whole table. (The /chromadb/answer sort is exact
+--     today, because the ivfflat index is L2 and that query sorts by cosine;
+--     with this index it stays exact.)
+--   - CONCURRENTLY: reads and writes to `books` carry on while it builds; it
+--     only waits for, and blocks, other schema changes on the table.
+--   - It reads the 1.6 GB table twice: run it outside peak hours.
+--   - It cannot run inside a transaction block (psql runs it as is; from
+--     Python use an autocommit connection).
+--   - If it is cancelled or fails, it leaves an INVALID index behind. Remove it
+--     with: DROP INDEX CONCURRENTLY IF EXISTS idx_books_bookid;  then retry.
+--
+-- Undo: DROP INDEX CONCURRENTLY IF EXISTS idx_books_bookid;
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_books_bookid ON books (bookid);

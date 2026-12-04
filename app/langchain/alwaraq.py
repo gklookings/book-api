@@ -12,7 +12,12 @@ Pipeline (see implementionPlan.md §5):
   4. rerank      – LLM relevance grading, per-book cap in library scope
   5. compose     – JSON answer where every claim cites passage ids
   6. verify      – drop unsupported quotes/claims, assign confidence
-  7. log/memory  – alwaraq_query_log + session memory (Sessiontoken)
+  7. log/memory  – alwaraq_query_log + session memory (Sessiontoken), written
+                   after the reply is built, on a background writer thread
+
+response_version=2 (alwaraqFasterAnswersPlan.md) runs the same pipeline with
+`fast=True`: lighter settings, and the answer streamed as it is written through
+`on_event`. Without it (every live client) nothing here changes shape.
 """
 
 import json
@@ -20,6 +25,8 @@ import os
 import re
 import threading
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from psycopg2 import errors as pg_errors
 
@@ -27,6 +34,8 @@ from app.langchain.alwaraq_lib import book_names, db, prompts, retrieval, search
 from app.langchain.alwaraq_lib.normalize import (
     detect_language,
     literal_terms,
+    is_life_event_question,
+    question_keywords,
     requested_content_language,
 )
 from app.langchain.alwaraq_lib.verify import (
@@ -62,14 +71,105 @@ FOLLOW_UP_BOOKS_MAX = int(os.getenv("ALWARAQ_FOLLOW_UP_BOOKS", "3"))
 # catalogue ahead of time instead (backfill_book_names) and none of this runs.
 NAME_BUDGET_S = float(os.getenv("ALWARAQ_NAME_BUDGET_S", "0"))
 
+# ── response_version=2 ("fast") settings ──────────────────────────────────────
+# Master switch. Off: a v2 request runs the v1 pipeline and gets only `final`.
+V2_FAST = os.getenv("ALWARAQ_V2_FAST", "true").lower() not in ("0", "false", "no")
+# No history + a chosen book: skip the rewrite call (~3–4 s). Off by default:
+# measured on book 67, "مدينة الزيتون" was then searched without the rewrite's
+# knowledge that it is in China, and the right passage was never found.
+V2_SKIP_UNDERSTAND = os.getenv("ALWARAQ_V2_SKIP_UNDERSTAND", "false").lower() in ("1", "true", "yes")
+# Grading pool and writing model are the same as v1's: with 15 passages and
+# gpt-4o-mini, a 16-question test gave narrower answers and one confidently
+# wrong date taken from a passage about someone else (2026-12-04).
+V2_RERANK_CANDIDATES = int(os.getenv("ALWARAQ_V2_RERANK_CANDIDATES", str(RERANK_CANDIDATES)))
+V2_RERANK_CHARS = int(os.getenv("ALWARAQ_V2_RERANK_CHARS", "600"))
+V2_COMPOSE_MODEL = os.getenv("ALWARAQ_V2_COMPOSE_MODEL", MAIN_MODEL)
+V2_MAX_QUERIES = int(os.getenv("ALWARAQ_V2_MAX_QUERIES", "3"))
+# A follow-up searches only the books of the previous answer. When none of
+# their passages directly answers it (none graded 3), search the whole library
+# instead, those books kept in. "Who was Ibn Sina?" -> "When did he die?" had
+# only al-Qanun (his medical book, no biography) to search, and found nothing.
+# Library routing in v2 always keeps this many of the best vector-routed books.
+V2_KEEP_VECTOR_BOOKS = int(os.getenv("ALWARAQ_V2_KEEP_VECTOR_BOOKS", "2"))
+# Biographical dictionaries searched as well, in v2, when a question asks when or
+# where a person died, was born or is buried: الأعلام, وفيات الأعيان,
+# تاريخ الإسلام, عيون الأنباء. Empty turns it off.
+V2_BIOGRAPHY_BOOKS = [b.strip() for b in os.getenv("ALWARAQ_V2_BIOGRAPHY_BOOKS", "511,102,141,79").split(",") if b.strip()]
+V2_WIDEN_FOLLOW_UPS = os.getenv("ALWARAQ_V2_WIDEN_FOLLOW_UPS", "true").lower() not in ("0", "false", "no")
+V1_MAX_QUERIES = 5
+
 _llms: dict = {}
+_stream_llms: dict = {}
 _llm_lock = threading.Lock()
+
+# Log and memory writes happen after the reply is ready. One worker keeps them
+# in the order the answers were given.
+_writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="alwaraq-writer")
+# A session's turn still being saved. Its next question waits for it, or a quick
+# follow-up (a tapped suggestion) would be answered without the turn before it.
+# Saving can take seconds: past 10 messages it asks the LLM for a summary.
+_pending: dict = {}
+_pending_lock = threading.Lock()
+PENDING_WAIT_S = float(os.getenv("ALWARAQ_PENDING_WAIT_S", "8"))
 
 
 class AlwaraqError(Exception):
     def __init__(self, message: str, status_code: int):
         super().__init__(message)
         self.status_code = status_code
+
+
+class AlwaraqCancelled(Exception):
+    """The streaming client went away; stop spending tokens on it."""
+
+
+def _after_reply(fn, *args, session_token: str | None = None) -> None:
+    def _run():
+        try:
+            fn(*args)
+        except Exception as e:  # a failed write must never surface to a reader
+            print(f"[alwaraq] Background write failed: {e}")
+
+    future = _writer.submit(_run)
+    if session_token:
+        with _pending_lock:
+            _pending[session_token] = future
+
+        def _forget(done, token=session_token):
+            with _pending_lock:
+                if _pending.get(token) is done:
+                    del _pending[token]
+
+        future.add_done_callback(_forget)
+
+
+def _wait_for_previous_turn(session_token: str | None) -> None:
+    """Let this session's last turn finish saving before its history is read."""
+    if not session_token:
+        return
+    with _pending_lock:
+        future = _pending.get(session_token)
+    if future is None or future.done():
+        return
+    started = time.time()
+    try:
+        future.result(timeout=PENDING_WAIT_S)
+        print(f"[alwaraq] Waited {int((time.time() - started) * 1000)}ms for the previous turn to be saved")
+    except Exception:
+        print(f"[alwaraq] Previous turn still saving after {PENDING_WAIT_S}s; answering with the history so far")
+
+
+def _new_query_id() -> str:
+    return str(uuid.uuid4())
+
+
+def warm_up() -> None:
+    """Load the embedding model ahead of the first question."""
+    try:
+        retrieval.warm_up()
+        print("[alwaraq] Embedding model loaded")
+    except Exception as e:
+        print(f"[alwaraq] Warm-up failed (first question will load it): {e}")
 
 
 # ── LLM helpers ───────────────────────────────────────────────────────────────
@@ -87,6 +187,74 @@ def _get_llm(model: str):
     return _llms[model]
 
 
+def _get_stream_llm(model: str):
+    if model not in _stream_llms:
+        with _llm_lock:
+            if model not in _stream_llms:
+                from langchain_openai import ChatOpenAI
+
+                _stream_llms[model] = ChatOpenAI(model=model, temperature=0, stream_usage=True)
+    return _stream_llms[model]
+
+
+def _parse_json(content: str) -> dict:
+    content = (content or "").strip()
+    if content.startswith("```"):
+        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.IGNORECASE).strip()
+    start, end = content.find("{"), content.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("no JSON object in reply")
+    return json.loads(content[start : end + 1])
+
+
+def _stream_two_part(model: str, prompt: str, usage: dict, on_delta, cancelled=None) -> dict:
+    """
+    Run a *_STREAM_PROMPT: prose, STREAM_DELIMITER, JSON.
+
+    The prose is passed to `on_delta` piece by piece as it is written; nothing
+    after the delimiter is. Returns the JSON part with the prose as "summary",
+    the same dict the JSON-only prompts return.
+    """
+    delimiter = prompts.STREAM_DELIMITER
+    hold = len(delimiter) - 1  # a delimiter split across chunks must not leak out
+    full, sent, prose_end = "", 0, None
+    for chunk in _get_stream_llm(model).stream(prompt):
+        if cancelled is not None and cancelled.is_set():
+            raise AlwaraqCancelled()
+        meta = getattr(chunk, "usage_metadata", None) or {}
+        usage["tokens_in"] += int(meta.get("input_tokens", 0) or 0)
+        usage["tokens_out"] += int(meta.get("output_tokens", 0) or 0)
+        piece = chunk.content if isinstance(chunk.content, str) else ""
+        if not piece:
+            continue
+        full += piece
+        if prose_end is not None:
+            continue
+        idx = full.find(delimiter)
+        if idx >= 0:
+            prose_end = idx
+            upto = idx
+        else:
+            upto = max(sent, len(full) - hold)
+        if upto > sent:
+            on_delta(full[sent:upto])
+            sent = upto
+
+    if prose_end is None:  # the model never wrote the delimiter: all of it is prose
+        if len(full) > sent:
+            on_delta(full[sent:])
+        print("[alwaraq] Streamed reply had no citations part")
+        return {"summary": full.strip(), "sections": [], "disagreements": [], "follow_ups": []}
+
+    try:
+        data = _parse_json(full[prose_end + len(delimiter) :])
+    except (ValueError, json.JSONDecodeError) as e:
+        print(f"[alwaraq] Streamed citations part did not parse: {e}")
+        data = {}
+    data["summary"] = full[:prose_end].strip()
+    return data
+
+
 def _invoke_json(model: str, prompt: str, usage: dict) -> dict:
     response = _get_llm(model).invoke(prompt)
     meta = getattr(response, "usage_metadata", None) or {}
@@ -101,10 +269,9 @@ def _invoke_json(model: str, prompt: str, usage: dict) -> dict:
 # ── Steps ────────────────────────────────────────────────────────────────────
 
 
-def _understand(
-    question: str, history: str, library_scope: bool, usage: dict, open_book_title: str | None = None
-) -> dict:
-    fallback = {
+def _default_understanding(question: str) -> dict:
+    """What the pipeline works with when the rewrite step is skipped or fails."""
+    return {
         "standalone_question": question,
         "language": detect_language(question),
         "intent": "other",
@@ -117,6 +284,12 @@ def _understand(
         "about_open_book": False,
         "about_previous_answer": False,
     }
+
+
+def _understand(
+    question: str, history: str, library_scope: bool, usage: dict, open_book_title: str | None = None
+) -> dict:
+    fallback = _default_understanding(question)
     prompt = prompts.UNDERSTAND_PROMPT.format(
         history_block=prompts.history_block(history),
         open_book_block=prompts.open_book_block(open_book_title),
@@ -149,13 +322,20 @@ def _understand(
     return out
 
 
-def _rerank(question: str, candidates: list[dict], usage: dict) -> list[dict]:
-    """Adds 'relevance' (0–3) to each candidate. On failure keeps RRF order with relevance=None."""
+def _rerank(
+    question: str, candidates: list[dict], usage: dict, max_chars: int = 1800, focus_terms: list[str] | None = None
+) -> list[dict]:
+    """
+    Adds 'relevance' (0–3) to each candidate. On failure keeps RRF order with relevance=None.
+    focus_terms: show the grader the part of each long passage around these words.
+    """
     for i, p in enumerate(candidates):
         p["rerank_id"] = f"C{i + 1}"
     prompt = prompts.RERANK_PROMPT.format(
         question=question,
-        passages=prompts.format_passages(candidates, label_key="rerank_id", max_chars=1800),
+        passages=prompts.format_passages(
+            candidates, label_key="rerank_id", max_chars=max_chars, focus_terms=focus_terms
+        ),
     )
     try:
         scores = _invoke_json(FAST_MODEL, prompt, usage).get("scores") or {}
@@ -191,27 +371,38 @@ def select_passages(candidates: list[dict], max_sources: int, per_book_cap: int 
     return selected
 
 
-def _compose(question: str, history: str, language: str, passages: list[dict], usage: dict) -> dict:
-    prompt = prompts.COMPOSE_PROMPT.format(
+def _compose(
+    question: str, history: str, language: str, passages: list[dict], usage: dict,
+    on_delta=None, cancelled=None,
+) -> dict:
+    """With `on_delta` (v2), the answer is streamed and written by V2_COMPOSE_MODEL."""
+    template = prompts.COMPOSE_STREAM_PROMPT if on_delta else prompts.COMPOSE_PROMPT
+    prompt = template.format(
         answer_language_name=prompts.LANGUAGE_NAMES.get(language, "Arabic"),
         history_block=prompts.history_block(history),
         question=question,
         passages=prompts.format_passages(passages, label_key="label", max_chars=2500),
     )
+    if on_delta:
+        return _stream_two_part(V2_COMPOSE_MODEL, prompt, usage, on_delta, cancelled)
     return _invoke_json(MAIN_MODEL, prompt, usage)
 
 
 def _compose_piece(
-    question: str, history: str, language: str, passages: list[dict], books: list[dict], usage: dict
+    question: str, history: str, language: str, passages: list[dict], books: list[dict], usage: dict,
+    on_delta=None, cancelled=None,
 ) -> dict:
     """Write what the reader asked for, out of the library's own books."""
-    prompt = prompts.COMPOSITION_PROMPT.format(
+    template = prompts.COMPOSITION_STREAM_PROMPT if on_delta else prompts.COMPOSITION_PROMPT
+    prompt = template.format(
         answer_language_name=prompts.LANGUAGE_NAMES.get(language, "Arabic"),
         history_block=prompts.history_block(history),
         question=question,
         books_block=prompts.books_block(books),
         passages=prompts.format_passages(passages, label_key="label", max_chars=2500),
     )
+    if on_delta:
+        return _stream_two_part(V2_COMPOSE_MODEL, prompt, usage, on_delta, cancelled)
     return _invoke_json(MAIN_MODEL, prompt, usage)
 
 
@@ -345,30 +536,42 @@ def recent_session_books(session_token: str | None) -> list[str]:
 # ── Logging ──────────────────────────────────────────────────────────────────
 
 
+_LOG_COLUMNS = (
+    "id, session_token, endpoint, question, document_id, retrieved_ids, answer, "
+    "confidence, latency_ms, tokens_in, tokens_out"
+)
+_LOG_VALUES = "%s::uuid, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s"
+
+
 def _log_query(entry: dict) -> str | None:
+    """
+    Insert one row with the id the reply already carries (entry["id"]).
+    The timings and response_version columns come with migration 006; until it
+    is applied the row is written without them.
+    """
+    params = (
+        entry["id"],
+        entry.get("session_token"),
+        entry["endpoint"],
+        entry["question"],
+        entry.get("document_id"),
+        json.dumps(entry.get("retrieved_ids") or [], ensure_ascii=False),
+        json.dumps(entry.get("answer") or {}, ensure_ascii=False, default=str),
+        entry.get("confidence"),
+        entry.get("latency_ms"),
+        entry.get("tokens_in"),
+        entry.get("tokens_out"),
+    )
     try:
-        row = db.execute_returning(
-            """
-            INSERT INTO alwaraq_query_log
-                (session_token, endpoint, question, document_id, retrieved_ids, answer,
-                 confidence, latency_ms, tokens_in, tokens_out)
-            VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s)
-            RETURNING id
-            """,
-            (
-                entry.get("session_token"),
-                entry["endpoint"],
-                entry["question"],
-                entry.get("document_id"),
-                json.dumps(entry.get("retrieved_ids") or [], ensure_ascii=False),
-                json.dumps(entry.get("answer") or {}, ensure_ascii=False, default=str),
-                entry.get("confidence"),
-                entry.get("latency_ms"),
-                entry.get("tokens_in"),
-                entry.get("tokens_out"),
-            ),
-        )
-        return str(row["id"]) if row else None
+        try:
+            db.execute(
+                f"INSERT INTO alwaraq_query_log ({_LOG_COLUMNS}, timings, response_version) "
+                f"VALUES ({_LOG_VALUES}, %s::jsonb, %s)",
+                params + (json.dumps(entry.get("timings") or {}), entry.get("response_version") or 1),
+            )
+        except pg_errors.UndefinedColumn:
+            db.execute(f"INSERT INTO alwaraq_query_log ({_LOG_COLUMNS}) VALUES ({_LOG_VALUES})", params)
+        return entry["id"]
     except Exception as e:
         print(f"[alwaraq] Query log write failed (answer still returned): {e}")
         return None
@@ -384,7 +587,19 @@ def answer_question(
     lang: str | None = None,
     max_sources: int | None = None,
     context_book_id: str | None = None,
+    response_version: int = 1,
+    fast: bool = False,
+    on_event=None,
+    cancelled: threading.Event | None = None,
 ) -> tuple[dict, int]:
+    """
+    The reply is the same dict for every response_version. The v2 extras:
+      response_version  recorded in the query log
+      fast              the lighter V2_* settings
+      on_event          callback(event, data) for "meta", "progress" and "delta";
+                        with it the answer is streamed by the composer as written
+      cancelled         set by the caller when the streaming client has gone
+    """
     started = time.time()
     usage = {"tokens_in": 0, "tokens_out": 0}
     timings: dict[str, int] = {}
@@ -392,8 +607,22 @@ def answer_question(
 
     def _lap(stage: str):
         now = time.time()
-        timings[stage] = int((now - mark[0]) * 1000)
+        timings[stage] = timings.get(stage, 0) + int((now - mark[0]) * 1000)  # a widened search runs twice
         mark[0] = now
+
+    def _emit(event: str, data: dict):
+        if on_event is None:
+            return
+        if cancelled is not None and cancelled.is_set():
+            raise AlwaraqCancelled()
+        on_event(event, data)
+
+    def _on_delta(text: str):
+        if "first_token" not in timings:
+            timings["first_token"] = int((time.time() - started) * 1000)
+        _emit("delta", {"text": text})
+
+    stream_answer = _on_delta if on_event is not None else None
 
     query = (query or "").strip()
     document_id = (document_id or "").strip() or None
@@ -410,16 +639,27 @@ def answer_question(
         # ── Memory: load ──────────────────────────────────────────────────────
         history = ""
         if session_token:
+            _wait_for_previous_turn(session_token)
             try:
                 history = memory_service.load_context(session_token=session_token, domain=MEMORY_DOMAIN)
             except Exception as e:
                 print(f"[alwaraq] Memory load failed, answering statelessly: {e}")
 
         # ── 1. Understand ─────────────────────────────────────────────────────
-        open_book_title = (
-            _book_meta(context_book_id, detect_language(query))["book"] if context_book_id else None
-        )
-        understanding = _understand(query, history, library_scope, usage, open_book_title)
+        _emit("progress", {"stage": "understanding"})
+        # A first question about a chosen book has nothing to resolve: no
+        # pronouns from history, no scope to pick. v2 skips the rewrite call.
+        skip_understand = fast and V2_SKIP_UNDERSTAND and not history and document_id is not None
+        if skip_understand:
+            understanding = _default_understanding(query)
+            # The rewrite step's keywords are what find names and places
+            # literally; without it, take the question's own content words.
+            understanding["keywords"] = question_keywords(query)
+        else:
+            open_book_title = (
+                _book_meta(context_book_id, detect_language(query))["book"] if context_book_id else None
+            )
+            understanding = _understand(query, history, library_scope, usage, open_book_title)
         _lap("understand")
         standalone = understanding["standalone_question"]
         # Detected in code: the LLM is unreliable at reporting the question's language.
@@ -444,11 +684,22 @@ def answer_question(
             else []
         )
         library_scope = scope_book is None and not follow_up_books
+        # "When did Ibn Sina die?" routes by name to the books Ibn Sina WROTE;
+        # the date is in the biographical dictionaries. Search them too.
+        biography_books = (
+            [b for b in V2_BIOGRAPHY_BOOKS if retrieval.get_book_info(b)]
+            if fast and mode == "evidence" and scope_book is None and content_language in (None, "ar")
+            and understanding["entities"] and is_life_event_question(f"{standalone} {query}")
+            else []
+        )
+        if biography_books:
+            print(f"[alwaraq] Life-event question: also searching biographies {biography_books}")
         print(f"[alwaraq] Standalone question: {standalone!r} | scope={'library' if library_scope else scope_book}"
               f" | intent={understanding['intent']} | mode={mode}"
               f"{f' | books in {content_language}' if content_language else ''}")
 
         # ── 2. Scope ─────────────────────────────────────────────────────────
+        _emit("progress", {"stage": "searching"})
         search_index.maybe_sync_in_background()
         # Titles and names exactly as the reader typed them. The rewrite step
         # translates a title ("Three Essays On America" -> "ثلاث مقالات عن
@@ -458,24 +709,40 @@ def answer_question(
         literals = literal_terms(query)
         if literals:
             print(f"[alwaraq] Literal terms from the question: {literals}")
-        if library_scope:
-            route_queries = [standalone]
-            route_vecs = [db.to_vector_literal(v) for v in retrieval.embed(route_queries)]
-            books_searched = retrieval.route_books(
-                route_vecs,
+        # The search phrasings, embedded once (in one batch) for routing and
+        # retrieval alike. The first is always the standalone question.
+        queries = [standalone] + understanding["sub_queries"]
+        if language == "en" or detect_language(query) == "en":
+            queries.append(query)
+        queries = retrieval.prepare_queries(queries, V2_MAX_QUERIES if fast else V1_MAX_QUERIES)
+        vectors = None
+
+        def _embed_queries() -> list[str]:
+            return [db.to_vector_literal(v) for v in retrieval.embed(queries)]
+
+        def _route_library() -> list[str]:
+            nonlocal vectors
+            if vectors is None:
+                vectors = _embed_queries()
+            return retrieval.route_books(
+                vectors[:1],
                 names=understanding["candidate_books"] + understanding["entities"] + literals,
                 keywords=understanding["keywords"],
                 top_n=ROUTE_TOP_BOOKS,
                 entities=understanding["entities"] + literals,
                 # the open book first: a library-wide question asked while reading
                 # something is usually still partly about what is on the screen
-                pinned=([context_book_id] if context_book_id else []) + previous_books,
+                pinned=([context_book_id] if context_book_id else []) + biography_books + previous_books,
                 content_language=content_language,
+                keep_vector_top=V2_KEEP_VECTOR_BOOKS if fast else 0,
             )
+
+        if library_scope:
+            books_searched = _route_library()
             if not books_searched:
                 raise AlwaraqError("No books could be selected for this question.", 404)
         elif follow_up_books:
-            books_searched = follow_up_books
+            books_searched = list(dict.fromkeys(follow_up_books + biography_books))
             print(f"[alwaraq] Following on from the last answer: {books_searched}")
         else:
             if not retrieval.book_exists(scope_book):
@@ -484,51 +751,109 @@ def answer_question(
         ensure_book_names(books_searched, language)
         _lap("scope")
         print(f"[alwaraq] Books searched: {books_searched}")
+        if on_event is not None:
+            _emit("meta", {
+                "response_version": response_version,
+                "scope": "library" if library_scope else "book",
+                "document_id": scope_book,
+                "answer_mode": mode,
+                "language": language,
+                "books_searched": _book_refs(books_searched, language),
+            })
 
-        # ── 3. Retrieve ──────────────────────────────────────────────────────
-        queries = [standalone] + understanding["sub_queries"]
-        if language == "en" or detect_language(query) == "en":
-            queries.append(query)
-        candidates = retrieval.retrieve(
-            books_searched,
-            queries,
-            literals + understanding["keywords"] + understanding["entities"],
-            per_query_limit=40 if not library_scope else 20,
-            include_global_passages=library_scope,
-            limit=RERANK_CANDIDATES,
-        )
-        _lap("retrieve")
-
-        # ── 4. Rerank & select ───────────────────────────────────────────────
-        selected = []
-        if candidates:
+        # ── 3. Retrieve & 4. Rerank ─────────────────────────────────────────
+        def _retrieve_and_grade(books: list[str], library_wide: bool) -> list[dict]:
+            nonlocal vectors
+            if vectors is None:
+                vectors = _embed_queries()
+            found = retrieval.retrieve(
+                books,
+                queries,
+                literals + understanding["keywords"] + understanding["entities"],
+                per_query_limit=40 if not library_wide else 20,
+                include_global_passages=library_wide,
+                limit=V2_RERANK_CANDIDATES if fast else RERANK_CANDIDATES,
+                vectors=vectors,
+            )
+            _lap("retrieve")
+            _emit("progress", {"stage": "reading"})
             # Relevance grading asks "does this passage answer the question", which
             # nothing does when the question is "write me a hook": in composed mode
             # the best-fused passages are the material, ungraded.
-            if mode == "evidence":
-                _rerank(standalone, candidates, usage)
-            selected = select_passages(candidates, max_sources, PER_BOOK_CAP if library_scope else None)
-            selected = retrieval.expand_neighbours(selected)
-        _lap("rerank")
+            if found and mode == "evidence":
+                if fast:
+                    _rerank(standalone, found, usage, max_chars=V2_RERANK_CHARS,
+                            focus_terms=literals + understanding["keywords"] + understanding["entities"])
+                else:
+                    _rerank(standalone, found, usage)
+            _lap("rerank")
+            return found
 
-        passages_by_label = {}
-        for i, p in enumerate(selected):
-            p["label"] = f"P{i + 1}"
-            p["book_title"] = _book_meta(p["document_id"], language)["book"]
-            passages_by_label[p["label"]] = p
+        candidates = _retrieve_and_grade(books_searched, library_scope)
+        widened = False
 
-        # ── 5. Compose & 6. Verify ───────────────────────────────────────────
-        verified = {"sections": [], "disagreements": [], "cited_labels": [], "quote_info": {},
-                    "dropped": {}, "has_evidence": False}
-        composed = {}
-        if selected and mode == "composed":
-            books = [_book_meta(doc, language) for doc in dict.fromkeys(p["document_id"] for p in selected)]
-            composed = _compose_piece(standalone, history, language, selected, books, usage)
-            verified = verify_composition(composed, passages_by_label)
-        elif selected:
-            composed = _compose(standalone, history, language, selected, usage)
-            verified = verify_answer(composed, passages_by_label)
-        _lap("compose")
+        def _widen() -> bool:
+            """Search the whole library for a follow-up its last books could not answer."""
+            nonlocal books_searched, library_scope, candidates, widened
+            widened = True
+            print(f"[alwaraq] Follow-up not answered by {books_searched}; searching the library")
+            _emit("progress", {"stage": "searching"})
+            # The last answer's books were searched already and did not answer.
+            routed = [b for b in _route_library() if b not in follow_up_books]
+            if not routed:
+                return False
+            books_searched, library_scope = routed, True
+            ensure_book_names(books_searched, language)
+            _lap("widen")
+            candidates = _retrieve_and_grade(books_searched, True)
+            return True
+
+        can_widen = fast and V2_WIDEN_FOLLOW_UPS and bool(follow_up_books) and mode == "evidence"
+        if can_widen and not any(p.get("relevance") == 3 for p in candidates):
+            # Nothing in the previous answer's books answers this follow-up:
+            # widen before anything is written.
+            _widen()
+
+        def _select_and_write():
+            chosen = []
+            if candidates:
+                chosen = select_passages(candidates, max_sources, PER_BOOK_CAP if library_scope else None)
+                chosen = retrieval.expand_neighbours(chosen)
+            labelled = {}
+            for i, p in enumerate(chosen):
+                p["label"] = f"P{i + 1}"
+                p["book_title"] = _book_meta(p["document_id"], language)["book"]
+                labelled[p["label"]] = p
+
+            # ── 5. Compose & 6. Verify ───────────────────────────────────────
+            checked = {"sections": [], "disagreements": [], "cited_labels": [], "quote_info": {},
+                       "dropped": {}, "has_evidence": False}
+            written = {}
+            if chosen:
+                _emit("progress", {"stage": "writing"})
+            if chosen and mode == "composed":
+                books = [_book_meta(doc, language) for doc in dict.fromkeys(p["document_id"] for p in chosen)]
+                written = _compose_piece(standalone, history, language, chosen, books, usage,
+                                         on_delta=stream_answer, cancelled=cancelled)
+                _emit("progress", {"stage": "checking"})
+                checked = verify_composition(written, labelled)
+            elif chosen:
+                written = _compose(standalone, history, language, chosen, usage,
+                                   on_delta=stream_answer, cancelled=cancelled)
+                _emit("progress", {"stage": "checking"})
+                checked = verify_answer(written, labelled)
+            _lap("compose")
+            return chosen, labelled, written, checked
+
+        selected, passages_by_label, composed, verified = _select_and_write()
+
+        if can_widen and not widened and not verified["has_evidence"]:
+            # The grader trusted a passage that did not hold the answer after all.
+            # Tell the client to drop the text it has shown, and try the library.
+            _emit("reset", {"reason": "searching_library"})
+            timings.pop("first_token", None)
+            if _widen():
+                selected, passages_by_label, composed, verified = _select_and_write()
 
         if verified["has_evidence"]:
             status = "ok"
@@ -577,48 +902,47 @@ def answer_question(
         print(f"[alwaraq] status={status} sources={len(sources)} dropped={verified.get('dropped')} "
               f"latency={latency_ms}ms timings={timings} tokens={usage}")
 
-        # ── 7. Log & memory ──────────────────────────────────────────────────
-        query_id = _log_query(
-            {
-                "session_token": session_token,
-                "endpoint": "answer",
-                "question": query,
-                "document_id": scope_book,
-                "retrieved_ids": [p["key"] for p in candidates],
-                "answer": {
-                    "status": status,
-                    "answer": answer,
-                    "sources": list(sources),
-                    "books_cited": books_cited,
-                },
-                "confidence": overall,
-                "latency_ms": latency_ms,
-                **usage,
-            }
-        )
-
-        has_memory = False
+        # ── 7. Log & memory (after the reply, on the writer thread) ─────────
+        query_id = _new_query_id()
+        log_entry = {
+            "id": query_id,
+            "session_token": session_token,
+            "endpoint": "answer",
+            "question": query,
+            "document_id": scope_book,
+            "retrieved_ids": [p["key"] for p in candidates],
+            "answer": {
+                "status": status,
+                "answer": answer,
+                "sources": list(sources),
+                "books_cited": books_cited,
+            },
+            "confidence": overall,
+            "latency_ms": latency_ms,
+            "timings": {**timings, "total": latency_ms},
+            "response_version": response_version,
+            **usage,
+        }
+        exchange = None
         if session_token:
-            has_memory = True
-            try:
-                memory_service.save_exchange(
-                    session_token=session_token,
-                    domain=MEMORY_DOMAIN,
-                    question=query,
-                    answer=_compact_for_memory(summary, sources),
-                    # The prose of an answer cannot say which books it came from
-                    # in a form the next turn can act on. This can.
-                    metadata={
-                        "query_id": query_id,
-                        "status": status,
-                        "answer_mode": mode,
-                        "document_id": scope_book,
-                        "books_cited": books_cited,
-                        "sources": list(sources),
-                    },
-                )
-            except Exception as e:
-                print(f"[alwaraq] Memory save failed (answer still returned): {e}")
+            exchange = dict(
+                session_token=session_token,
+                domain=MEMORY_DOMAIN,
+                question=query,
+                answer=_compact_for_memory(summary, sources),
+                # The prose of an answer cannot say which books it came from
+                # in a form the next turn can act on. This can.
+                metadata={
+                    "query_id": query_id,
+                    "status": status,
+                    "answer_mode": mode,
+                    "document_id": scope_book,
+                    "books_cited": books_cited,
+                    "sources": list(sources),
+                },
+            )
+        _after_reply(_save_turn, log_entry, exchange, session_token=session_token)
+        has_memory = bool(session_token)
 
         return {
             "status": status,
@@ -639,19 +963,36 @@ def answer_question(
 
     except AlwaraqError as e:
         return {"error": str(e)}, e.status_code
+    except AlwaraqCancelled:
+        print("[alwaraq] Streaming client went away; answer abandoned")
+        return {"error": "cancelled"}, 499
     except Exception as e:
         print(f"[alwaraq] Error answering question: {e}")
         return {"error": str(e)}, 500
+
+
+def _save_turn(log_entry: dict, exchange: dict | None) -> None:
+    """Query log first (the next turn's routing reads it), then session memory."""
+    _log_query(log_entry)
+    if exchange:
+        try:
+            memory_service.save_exchange(**exchange)
+        except Exception as e:
+            print(f"[alwaraq] Memory save failed (answer still returned): {e}")
 
 
 # ── Memory / history ─────────────────────────────────────────────────────────
 
 
 def clear_memory(session_token: str) -> dict:
+    # A turn still being saved would otherwise land after the clear and bring
+    # the conversation back.
+    _wait_for_previous_turn(session_token)
     return memory_service.clear_session(session_token=session_token, domain=MEMORY_DOMAIN)
 
 
 def get_history(session_token: str, limit: int = 50, offset: int = 0) -> list[dict]:
+    _wait_for_previous_turn(session_token)  # include the answer just given
     rows = memory_repository.get_chat_history(session_token, MEMORY_DOMAIN, limit=limit, offset=offset)
     return [
         {

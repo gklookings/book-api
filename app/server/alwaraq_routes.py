@@ -5,9 +5,14 @@ Independent of /chromadb/* — see implementionPlan.md.
 """
 
 import asyncio
+import json
+import os
+import queue
+import threading
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordBearer
 
 from app.langchain import alwaraq
@@ -21,6 +26,19 @@ from app.server.auth import verify_token
 router = APIRouter(prefix="/alwaraq", tags=["alwaraq"])
 
 _oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+
+# Seconds between SSE comment lines while the answer is still being prepared,
+# so proxies and load balancers do not close an idle-looking stream.
+STREAM_KEEPALIVE_S = float(os.getenv("ALWARAQ_STREAM_KEEPALIVE_S", "10"))
+_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+@router.on_event("startup")
+def _warm_up_alwaraq():
+    """Load the embedding model in the background so the first question doesn't pay for it."""
+    if os.getenv("ALWARAQ_WARMUP", "true").lower() in ("0", "false", "no"):
+        return
+    threading.Thread(target=alwaraq.warm_up, daemon=True).start()
 
 
 def require_admin(token: str = Depends(_oauth2_scheme)) -> str:
@@ -37,6 +55,7 @@ async def alwaraq_answer(
     context_book_id: str | None = None,
     lang: str | None = None,
     max_sources: int | None = None,
+    response_version: str | None = None,
     sessiontoken: str | None = Header(default=None),
 ):
     """
@@ -51,6 +70,10 @@ async def alwaraq_answer(
                       routed set. Without it such a question has no referent at all.
         lang:         "ar" | "en" answer language (default: language of the query)
         max_sources:  max passages cited (default 12, max 20)
+        response_version: "2" streams the answer as Server-Sent Events (see
+                      alwaraqFasterAnswersPlan.md): meta, progress, delta, then one
+                      final (this endpoint's usual JSON body) or one failure.
+                      Anything else, or nothing: the usual JSON reply, unchanged.
 
     Response:
         answer_mode:  "evidence" — every claim cited to a passage (the default), or
@@ -63,8 +86,7 @@ async def alwaraq_answer(
                       understand follow-up questions, and this exchange is saved.
                       Clear it with DELETE /alwaraq/memory.
     """
-    data, status_code = await run_in_threadpool(
-        alwaraq.answer_question,
+    kwargs = dict(
         query=query,
         document_id=document_id,
         context_book_id=context_book_id,
@@ -72,9 +94,63 @@ async def alwaraq_answer(
         lang=lang,
         max_sources=max_sources,
     )
+    if (response_version or "").strip() == "2":
+        return StreamingResponse(
+            _stream_answer(kwargs), media_type="text/event-stream", headers=_SSE_HEADERS
+        )
+
+    data, status_code = await run_in_threadpool(alwaraq.answer_question, **kwargs)
     if status_code != 200:
         return {"error": data.get("error", "An error occurred"), "status_code": status_code}
     return {**data, "status_code": status_code}
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
+def _stream_answer(kwargs: dict):
+    """
+    response_version=2. The pipeline runs on its own thread and hands events to
+    this generator through a queue. The stream always ends with exactly one
+    `final` (the same body as the JSON reply, plus response_version) or one
+    `failure` ({error, status_code}, as the JSON reply's error body).
+    With ALWARAQ_V2_FAST off, the v1 pipeline runs and only `final` is sent.
+    """
+    events: queue.Queue = queue.Queue()
+    cancelled = threading.Event()
+    fast = alwaraq.V2_FAST
+
+    def _run():
+        try:
+            data, status_code = alwaraq.answer_question(
+                **kwargs,
+                response_version=2,
+                fast=fast,
+                on_event=(lambda event, data: events.put((event, data))) if fast else None,
+                cancelled=cancelled,
+            )
+        except Exception as e:  # answer_question catches its own; this is a last guard
+            data, status_code = {"error": str(e)}, 500
+        if status_code == 200:
+            events.put(("final", {**data, "status_code": 200, "response_version": 2}))
+        else:
+            events.put(("failure", {"error": data.get("error", "An error occurred"), "status_code": status_code}))
+        events.put(None)
+
+    threading.Thread(target=_run, daemon=True, name="alwaraq-stream").start()
+    try:
+        while True:
+            try:
+                item = events.get(timeout=STREAM_KEEPALIVE_S)
+            except queue.Empty:
+                yield ": keep-alive\n\n"
+                continue
+            if item is None:
+                return
+            yield _sse(*item)
+    finally:
+        cancelled.set()  # client gone (or stream done): stop the writer early
 
 
 @router.delete("/memory")

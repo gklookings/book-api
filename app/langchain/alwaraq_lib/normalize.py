@@ -202,3 +202,59 @@ def literal_terms(text: str, max_terms: int = 3) -> list[str]:
         if len(phrase.split()) >= 2:
             found.append(phrase)
     return list(dict.fromkeys(found))[:max_terms]
+
+
+# Question words, particles and verbs of saying that occur in almost every
+# question and say nothing about what is being asked. Written normalized
+# (letter forms folded) because they are compared with tokens().
+_QUESTION_STOPWORDS = set(
+    normalize_for_match(
+        """
+        ماذا ما من في عن على الى إلى هل كيف لماذا لم متى اين أين أي اي كم
+        قال قالت يقول ذكر يذكر كتب يكتب وصف يصف تحدث يتحدث حدثني اخبرني أخبرني
+        هذا هذه ذلك تلك التي الذي الذين هو هي هم هن انا أنا انت أنت نحن
+        و او أو ثم مع كان كانت يكون عند بين لا قد لقد كل بعض غير حول
+        الكتاب كتاب المؤلف الكاتب
+        what who whom whose how when where why which did does do is are was were be
+        the a an of in on at about to and or with from by for into tell me say said
+        write wrote describe book author this that these those he she it they his her
+        """
+    ).split()
+)
+
+
+def question_keywords(text: str, max_terms: int = 6) -> list[str]:
+    """
+    Content words of a question, for keyword search without an LLM call.
+
+    The rewrite step normally supplies keywords; when it is skipped (a first
+    question about a chosen book, response_version=2) these stand in for them,
+    so names and places ("الزيتون") are still searched for literally.
+    """
+    out = [t for t in tokens(text) if len(t) >= 3 and t not in _QUESTION_STOPWORDS and not t.isdigit()]
+    return list(dict.fromkeys(out))[:max_terms]
+
+
+# A person's death, birth, burial or lifespan. Such facts sit in the library's
+# biographical dictionaries (وفيات الأعيان, الأعلام, ...) more than in the
+# person's own books, which is where routing by name sends the question.
+_LIFE_EVENT_WORDS = set(
+    normalize_for_match(
+        """
+        توفي توفى توفيت وفاة وفاته الوفاة مات ماتت موته هلك استشهد قتل
+        ولد ولدت مولد مولده المولد ميلاد ميلاده دفن دفنت مدفن مدفنه قبر قبره عاش عمره
+        die died dies death born birth buried burial grave tomb lifetime lived
+        """
+    ).split()
+)
+
+
+def is_life_event_question(text: str) -> bool:
+    """True for "when did X die?", "أين دفن؟", "متى ولد ...؟" and the like."""
+    for t in tokens(text):
+        if t in _LIFE_EVENT_WORDS:
+            return True
+        # one clitic: وتوفي، فمات، وأين دفن
+        if len(t) > 3 and t[0] in "وف" and t[1:] in _LIFE_EVENT_WORDS:
+            return True
+    return False

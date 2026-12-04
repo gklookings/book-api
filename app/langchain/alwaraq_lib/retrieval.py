@@ -73,6 +73,16 @@ def embed(texts: list[str]) -> list[list[float]]:
     return [[float(x) for x in v] for v in vectors]
 
 
+def warm_up() -> None:
+    """Load the embedding model now, so the first question does not pay for it."""
+    _get_model()
+
+
+def prepare_queries(queries: list[str], max_queries: int = 5) -> list[str]:
+    """The search phrasings `retrieve` uses: stripped, de-duplicated, capped."""
+    return [q for q in dict.fromkeys(q.strip() for q in queries) if q][:max_queries]
+
+
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
@@ -87,6 +97,18 @@ def _safe_fetch_all(sql: str, params=None) -> list[dict]:
 def _like_pattern(keyword: str) -> str:
     escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+def _match_op(term: str) -> str:
+    """
+    LIKE for a term with no upper/lower case (Arabic), ILIKE otherwise.
+
+    Both match exactly the same rows for an uncased term, but ILIKE folds case
+    character by character, which on Arabic (multi-byte) text made the keyword
+    search re-check ~11,500 chunks in ~3 s where LIKE takes a fraction of that.
+    The trigram index serves both.
+    """
+    return "ILIKE" if any(ch.lower() != ch.upper() for ch in term) else "LIKE"
 
 
 def prepare_keywords(keywords: list[str], max_keywords: int = 8) -> list[str]:
@@ -111,10 +133,10 @@ def keyword_groups(keywords: list[str], max_keywords: int = 8) -> list[list[str]
 
 
 def _group_match_sql(column: str, groups: list[list[str]]) -> tuple[list[str], list[str]]:
-    """(one `(col ILIKE .. OR ..)` expression per group, patterns in order)."""
+    """(one `(col LIKE/ILIKE .. OR ..)` expression per group, patterns in order)."""
     exprs, patterns = [], []
     for group in groups:
-        exprs.append("(" + " OR ".join(f"{column} ILIKE %s" for _ in group) + ")")
+        exprs.append("(" + " OR ".join(f"{column} {_match_op(v)} %s" for v in group) + ")")
         patterns.extend(_like_pattern(v) for v in group)
     return exprs, patterns
 
@@ -461,6 +483,7 @@ def retrieve(
     per_query_limit: int = 40,
     include_global_passages: bool = False,
     limit: int | None = None,
+    vectors: list[str] | None = None,
 ) -> list[dict]:
     """
     Hybrid search over the given books, fused with RRF. `per_query_limit` is per book.
@@ -468,9 +491,12 @@ def retrieve(
     keyword scan in parallel); page-indexed books use `alwaraq_passages`.
     With `limit`, returns at most `limit` passages and guarantees the best
     keyword hits a place among them.
+    `vectors`: the queries' embeddings as vector literals, when the caller has
+    them already (one per query of prepare_queries(queries)); saves re-embedding.
     """
-    queries = [q for q in dict.fromkeys(q.strip() for q in queries) if q][:5]
-    vectors = [db.to_vector_literal(v) for v in embed(queries)] if queries else []
+    if vectors is None:
+        queries = prepare_queries(queries)
+        vectors = [db.to_vector_literal(v) for v in embed(queries)] if queries else []
     kws = prepare_keywords(keywords)
 
     page_books, plain_books = [], []
@@ -502,12 +528,15 @@ def retrieve(
         for lst in vec_f.result() or []:
             ranked_lists.append((lst, 1.0))
         ranked_lists.append((kw_f.result() or [], KEYWORD_WEIGHT))
+        # Library-wide passage search runs alongside the rest, not after it.
+        global_fs = [
+            pool.submit(_run, "passages", vector_search_passages, None, vec, per_query_limit)
+            for vec in (vectors if include_global_passages else [])
+        ]
         for f in page_fs:
             ranked_lists.extend(f.result() or [])
-
-    if include_global_passages:
-        for vec in vectors:
-            ranked_lists.append((vector_search_passages(None, vec, per_query_limit), 1.0))
+        for f in global_fs:
+            ranked_lists.append((f.result() or [], 1.0))
 
     ranked_lists = [(lst, w) for lst, w in ranked_lists if lst]
     if errors and not ranked_lists:
@@ -638,8 +667,8 @@ def keyword_route(terms: list[str], total_books: int = 2000) -> list[str]:
     if search_index.is_ready():
         return _keyword_route_indexed([normalize_arabic(t) for t in terms], total_books)
     table, column = "books", "text_content"
-    cols = ", ".join(f"SUM(({column} ILIKE %s)::int) AS k{i}" for i in range(len(terms)))
-    where = " OR ".join([f"{column} ILIKE %s"] * len(terms))
+    cols = ", ".join(f"SUM(({column} {_match_op(t)} %s)::int) AS k{i}" for i, t in enumerate(terms))
+    where = " OR ".join(f"{column} {_match_op(t)} %s" for t in terms)
     patterns = [_like_pattern(t) for t in terms]
     try:
         rows = db.fetch_all(
@@ -662,7 +691,7 @@ def _keyword_route_indexed(terms: list[str], total_books: int) -> list[str]:
 
     def _hits(term: str) -> dict[str, int] | None:
         variants = spelling_variants(term)
-        any_like = " OR ".join(["text_normalized ILIKE %s"] * len(variants))
+        any_like = " OR ".join(f"text_normalized {_match_op(v)} %s" for v in variants)
         rows = db.fetch_all(
             f"""
             SELECT bookid, COUNT(*) AS hits FROM (
@@ -712,6 +741,7 @@ def route_books(
     entities: list[str] | None = None,
     pinned: list[str] | None = None,
     content_language: str | None = None,
+    keep_vector_top: int = 0,
 ) -> list[str]:
     """
     Pick the most relevant books for a library-scope question. Signals:
@@ -729,13 +759,19 @@ def route_books(
     entities = entities or []
     pinned = [b for b in dict.fromkeys(pinned or []) if b][:PINNED_BOOKS_MAX]
     named = _match_named_books(names)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         by_vector_f = pool.submit(vector_route, vector_literals)
         by_keyword_f = pool.submit(keyword_route, list(entities) + list(keywords))
-        by_profile = _profile_route(vector_literals[0], "profile_embedding", top_n * 3) if vector_literals else []
-        by_centroid = _profile_route(vector_literals[0], "centroid_embedding", top_n * 3) if vector_literals else []
+        by_profile_f = (
+            pool.submit(_profile_route, vector_literals[0], "profile_embedding", top_n * 3) if vector_literals else None
+        )
+        by_centroid_f = (
+            pool.submit(_profile_route, vector_literals[0], "centroid_embedding", top_n * 3) if vector_literals else None
+        )
         by_vector = by_vector_f.result()
         by_keyword = by_keyword_f.result()
+        by_profile = by_profile_f.result() if by_profile_f else []
+        by_centroid = by_centroid_f.result() if by_centroid_f else []
     print(f"[alwaraq] Routing: named={named[:5]} pinned={pinned} "
           f"keyword={by_keyword[:5]} vector={by_vector[:5]}")
 
@@ -745,7 +781,11 @@ def route_books(
             lists.append([{"key": b} for b in ranked[: top_n * 3]])
             weights.append(weight)
     fused = rrf_fuse(lists, weights=weights)
-    first = list(dict.fromkeys(named + pinned))
+    # `keep_vector_top`: the books owning most of the nearest chunks always get a
+    # place. Named books otherwise fill the list first, and a question about a
+    # person ("when did Ibn Sina die?") routes to the books he WROTE, crowding
+    # out the biographies (here وفيات الأعيان, the top vector hit) that answer it.
+    first = list(dict.fromkeys(named + pinned + by_vector[:keep_vector_top]))
     ordered = list(dict.fromkeys(first + [p["key"] for p in fused]))
     ordered = filter_by_language(ordered, content_language, top_n)
     return ordered[: max(top_n, len(first))]
