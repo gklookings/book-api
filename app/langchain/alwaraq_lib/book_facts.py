@@ -280,9 +280,16 @@ def _words_without_titles(question_norm: str, books: list[str]) -> int:
 # ── The answer ───────────────────────────────────────────────────────────────
 
 
+_UNKNOWN_DATES = {"2000-01-01", "0001-01-01", "0000-00-00"}
+
+
 def _year(date: str | None) -> str | None:
-    """The year of a real publication date; YYYY-01-01 is a placeholder upstream."""
-    if not date or date.endswith("-01-01"):
+    """
+    The year of a real publication date. Upstream, 2000-01-01 (873 books) and
+    0001-01-01 (418) mean "unknown"; any other YYYY-01-01 is a year-only date
+    ("Hawkins’s Voyages": 1878-01-01) and is real.
+    """
+    if not date or date in _UNKNOWN_DATES:
         return None
     m = re.match(r"(\d{3,4})", date)
     return m.group(1) if m else None

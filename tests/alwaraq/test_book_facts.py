@@ -69,6 +69,16 @@ class TryAnswerTest(_FactsBase):
         self.assertIsNone(book_facts.try_answer("When was لسان العرب published?", "en", None, None))
         self.assertIn("1857", book_facts.try_answer("When was this book published?", "en", "90648", None)["summary"])
 
+    def test_a_year_only_date_is_a_date(self):
+        # "Hawkins’s Voyages" is 1878-01-01 in the book list; it went to the 15 s search
+        book_facts._load()
+        with mock.patch.dict(book_facts._cache["facts"]["90648"], {"publishing_date": "1878-01-01"}):
+            out = book_facts.try_answer("who is the author of this book and publishing date too", "en", "90648", None)
+        self.assertIn("Mary Seacole", out["summary"])
+        self.assertIn("1878", out["summary"])
+        self.assertIsNone(book_facts._year("0001-01-01"))
+        self.assertIsNone(book_facts._year("2000-01-01"))
+
     def test_missing_fact_falls_back_to_search(self):
         self.assertIsNone(book_facts.try_answer("Who translated this book?", "en", "90648", None))
 
