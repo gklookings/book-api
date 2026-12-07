@@ -11,7 +11,7 @@ UNDERSTAND_PROMPT = """You are the query-analysis step of "Ask Alwaraq", a resea
 Search scope: {scope_description}
 
 Return a JSON object with exactly these keys:
-- "standalone_question": the current question rewritten so it is fully understandable without the conversation history. Replace EVERY pronoun and reference (e.g. suffixes ـها / ـه / ـهم, "it", "there", "he", "that city") with the explicit person, place or topic it refers to from the history, e.g. history about "مدينة الزيتون" + "وماذا قال عن مرساها؟" -> "ماذا قال ابن بطوطة عن مرسى مدينة الزيتون؟". If there is no history, repeat the question unchanged.
+- "standalone_question": the current question rewritten so it is fully understandable without the conversation history. Replace EVERY pronoun and reference (e.g. suffixes ـها / ـه / ـهم, "it", "there", "he", "that city") with the explicit person, place or topic it refers to from the history, e.g. history about "مدينة الزيتون" + "وماذا قال عن مرساها؟" -> "ماذا قال ابن بطوطة عن مرسى مدينة الزيتون؟". If the current message only adjusts an earlier request ("fantasy", "in arabic", "another one", "something shorter"), the standalone_question is that earlier request with the adjustment applied, keeping everything else it asked for (who it is for, the language, the genre), e.g. history "suggest a good book in english for a 15 year old girl" + "fantasy" -> "Suggest a good fantasy book in English for a 15 year old girl"; history "suggest a thriller book" + "another one" -> "Suggest another thriller book". If there is no history, repeat the question unchanged. Write it in the language of the current question — never translate it (an English question gets an English standalone_question, even about Arabic books).
 - "language": "ar" or "en" — the language the user wrote the current question in.
 - "intent": one of "fact", "trace", "compare", "reading_plan", "earliest_use", "define", "compose", "other". Use "compose" when the reader is not asking what a text says but asking you to WRITE something for them — a hook, a blurb, a pitch, a description, a summary aimed at someone. Use "reading_plan" when they are asking what to read (a recommendation or a reading order). Every other question is a question about the texts.
 - "content_language": "en" or "ar" when the reader asks for books written in that language ("a good book in english" -> "en"), otherwise null. This is the language of the BOOKS, not of the answer; the library holds both Arabic and English books.
@@ -260,3 +260,55 @@ def format_passages(
         text = _excerpt(p["text"], max_chars, focus_terms)
         blocks.append(f"[{p[label_key]}] ({where})\n{text}")
     return "\n\n".join(blocks)
+
+
+# ── Recommendations (v2, from the book list) ─────────────────────────────────
+
+RECOMMEND_PROMPT = """You recommend books from the Alwaraq library to a reader.
+
+The reader asked: {question}
+{reader}
+Reply in {language}.
+
+Below are books from the library that may fit, each with a label like [P3]: title, author, subject, language, number of pages, and a description. The description summarises ONE passage of the book, not the whole book: judge the book by its title, author and subject first, and by what you know of it if it is well known.
+
+Rules:
+1. Recommend two or three books from the list, the ones that best fit the request. Never mention a book that is not in the list, and never invent details about a book.
+2. Name each book exactly like this, with its label right after: {cite_example}
+3. One short paragraph per book, separated by a blank line: the book as in rule 2, then one or two sentences on why it suits this reader.
+4. Go straight to the recommendations. Only if the reader asked for something the list plainly does not have (a genre, a topic, a kind of book), say so honestly in one short sentence first, and then say why your picks are the nearest match. Never comment on anything the reader did not ask about.{young_rule}
+5. No headings, no lists, no closing question.
+
+Books:
+{books}
+"""
+
+RECOMMEND_CITE_EXAMPLE = {
+    "en": "“Oliver Twist” by Charles Dickens [P3]",
+    "ar": "«البخلاء» للجاحظ [P3]",
+}
+RECOMMEND_YOUNG_RULE = (
+    "\n6. The reader is a child or teenager (or asking for one): recommend only books suitable for that age, "
+    "with no adult themes (the description of \"One Thousand and One Nights\" may show only its adult tales) "
+    "and no scholarship or reference works."
+)
+
+
+def recommend_books_block(cards: list[dict], language: str) -> str:
+    blocks = []
+    for c in cards:
+        author = (c.get("author_ar") or c.get("author")) if language == "ar" else (c.get("author") or c.get("author_ar"))
+        subject = (c.get("subject_ar") or c.get("subject")) if language == "ar" else (c.get("subject") or c.get("subject_ar"))
+        head = f"“{c['title']}”" + (f" by {author}" if author else "")
+        head += "".join(f"; {x}" for x in (subject, c.get("language_name"),
+                                            f"{c['total_pages']} pages" if c.get("total_pages") else None) if x)
+        intro = (c.get("intro") or "").strip()
+        blocks.append(f"[{c['label']}] {head}" + (f"\n    {intro[:400]}" if intro else ""))
+    return "\n".join(blocks)
+
+
+def recommend_reader_block(parsed: dict) -> str:
+    notes = []
+    if parsed.get("language"):
+        notes.append(f"They want books in {parsed['language']}; every book below is.")
+    return "\n".join(notes)

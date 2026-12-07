@@ -1,6 +1,6 @@
 -- Migration: 006_query_log_timings.sql
 -- Purpose: record where each answer's time went, and which response format
---          asked for it (alwaraqFasterAnswersPlan.md, Phase 0).
+--          asked for it.
 --          Additive and nullable: existing rows and readers are unaffected, and
 --          the app writes rows without these columns until this is applied.
 

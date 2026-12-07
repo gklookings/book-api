@@ -15,7 +15,7 @@ Pipeline (see implementionPlan.md §5):
   7. log/memory  – alwaraq_query_log + session memory (Sessiontoken), written
                    after the reply is built, on a background writer thread
 
-response_version=2 (alwaraqFasterAnswersPlan.md) runs the same pipeline with
+response_version=2 runs the same pipeline with
 `fast=True`: lighter settings, and the answer streamed as it is written through
 `on_event`. Without it (every live client) nothing here changes shape.
 """
@@ -30,7 +30,17 @@ from concurrent.futures import ThreadPoolExecutor
 
 from psycopg2 import errors as pg_errors
 
-from app.langchain.alwaraq_lib import book_names, db, prompts, retrieval, search_index
+from app.langchain.alwaraq_lib import (
+    book_facts,
+    book_names,
+    catalogue_router,
+    db,
+    prompts,
+    recommend,
+    retrieval,
+    search_index,
+    summary_cache,
+)
 from app.langchain.alwaraq_lib.normalize import (
     detect_language,
     literal_terms,
@@ -95,6 +105,27 @@ V2_KEEP_VECTOR_BOOKS = int(os.getenv("ALWARAQ_V2_KEEP_VECTOR_BOOKS", "2"))
 # where a person died, was born or is buried: الأعلام, وفيات الأعيان,
 # تاريخ الإسلام, عيون الأنباء. Empty turns it off.
 V2_BIOGRAPHY_BOOKS = [b.strip() for b in os.getenv("ALWARAQ_V2_BIOGRAPHY_BOOKS", "511,102,141,79").split(",") if b.strip()]
+# "Who wrote this book?", "how many pages?": answered in v2 from the book list's
+# facts (alwaraq_book_facts) with no search and no AI call.
+V2_BOOK_FACTS = os.getenv("ALWARAQ_V2_BOOK_FACTS", "true").lower() not in ("0", "false", "no")
+# Questions answered from the book list or with no search at all, before the
+# deep pipeline (catalogue_router.py): "hi", "do you have لسان العرب?",
+# "books by al-Jahiz", "how many books are in the library?".
+V2_CATALOGUE_ROUTER = os.getenv("ALWARAQ_V2_CATALOGUE_ROUTER", "true").lower() not in ("0", "false", "no")
+# "Suggest a thriller", "a book for a 10 year old girl": picked from book cards
+# (migration 009, recommend.py) by the fast model, instead of searching passages.
+V2_RECOMMEND = os.getenv("ALWARAQ_V2_RECOMMEND", "true").lower() not in ("0", "false", "no")
+V2_RECOMMEND_MODEL = os.getenv("ALWARAQ_V2_RECOMMEND_MODEL", FAST_MODEL)
+# Layer 2: after the understand step, its standalone question ("Which books did
+# Ibn Battuta write?" for "Which books did he write?") gets the same book-list
+# answers before any search.
+V2_CATALOGUE_AFTER_UNDERSTAND = os.getenv("ALWARAQ_V2_CATALOGUE_AFTER_UNDERSTAND", "true").lower() not in (
+    "0", "false", "no")
+# "summary of this book" (11% of questions): the first good summary of a book is
+# stored (migration 010, summary_cache.py) and given again, instead of the deep
+# pipeline each time. Plain summary questions only; kept for _DAYS days.
+V2_SUMMARY_CACHE = os.getenv("ALWARAQ_V2_SUMMARY_CACHE", "true").lower() not in ("0", "false", "no")
+V2_SUMMARY_CACHE_DAYS = int(os.getenv("ALWARAQ_V2_SUMMARY_CACHE_DAYS", "30"))
 V2_WIDEN_FOLLOW_UPS = os.getenv("ALWARAQ_V2_WIDEN_FOLLOW_UPS", "true").lower() not in ("0", "false", "no")
 V1_MAX_QUERIES = 5
 
@@ -468,13 +499,14 @@ def _permalink(book_id: str, page) -> str | None:
 def _source_entry(p: dict, language: str, quotes: list[dict] | None) -> dict:
     meta = _book_meta(p["document_id"], language)
     first = (quotes or [None])[0] or {}
+    page = retrieval.page_at(p, first.get("text"))
     return {
         "document_id": p["document_id"],
         "book_id": meta["book_id"],
         "book": meta["book"],
         "author": meta["author"],
         "volume": p.get("volume"),
-        "page": p.get("page"),
+        "page": page,
         "chapter": p.get("chapter"),
         "citation_level": p["citation_level"],
         "quote": first.get("text"),
@@ -484,7 +516,7 @@ def _source_entry(p: dict, language: str, quotes: list[dict] | None) -> dict:
         "quotes": [q["text"] for q in quotes or []],
         "text": p["text"],
         "passage_id": p.get("passage_id"),
-        "permalink": _permalink(meta["book_id"], p.get("page")),
+        "permalink": _permalink(meta["book_id"], page),
     }
 
 
@@ -645,6 +677,29 @@ def answer_question(
             except Exception as e:
                 print(f"[alwaraq] Memory load failed, answering statelessly: {e}")
 
+        # ── 0. Book list (v2): what needs no search of the books ──────────────
+        if fast and (V2_BOOK_FACTS or V2_CATALOGUE_ROUTER):
+            # With history, "who wrote it?" may mean the last answer's book, not
+            # the one on screen: only a named or chosen book is taken as given.
+            reply = _answer_from_catalogue(
+                query, lang, document_id, None if history else context_book_id,
+                session_token, response_version, started, _emit, _on_delta,
+                timings=timings, defer_follow_ups=bool(history),
+            )
+            if reply is not None:
+                return reply, 200
+
+        # ── 0b. A stored book summary (v2) ────────────────────────────────────
+        summary_key = None  # (book, language) of a summary question to store the answer to
+        if fast and V2_SUMMARY_CACHE:
+            reply, summary_key = _answer_from_summary_cache(
+                query, lang, document_id, None if history else context_book_id,
+                session_token, response_version, started, _emit, _on_delta,
+                timings=timings, in_conversation=bool(history),
+            )
+            if reply is not None:
+                return reply, 200
+
         # ── 1. Understand ─────────────────────────────────────────────────────
         _emit("progress", {"stage": "understanding"})
         # A first question about a chosen book has nothing to resolve: no
@@ -698,6 +753,32 @@ def answer_question(
               f" | intent={understanding['intent']} | mode={mode}"
               f"{f' | books in {content_language}' if content_language else ''}")
 
+        # ── 1b. Book list, second chance (v2): the standalone question ────────
+        # "Which books did he write?" is a book-list question once the rewrite
+        # has put the name in; "my niece loves animals, anything for her?" once
+        # the rewrite step has seen a reader asking what to read.
+        reading_plan = understanding["intent"] == "reading_plan"
+        if (fast and V2_CATALOGUE_ROUTER and V2_CATALOGUE_AFTER_UNDERSTAND and not skip_understand
+                and (reading_plan or standalone.strip() != query.strip())):
+            reply = _answer_from_catalogue(
+                standalone, lang, document_id, context_book_id if understanding["about_open_book"] else None,
+                session_token, response_version, started, _emit, _on_delta,
+                asked=query, usage=usage, timings=timings, assume_recommend=reading_plan,
+                content_language=content_language, layer=2,
+            )
+            if reply is not None:
+                return reply, 200
+        # "what is it about?" once the rewrite has named the book
+        if (fast and V2_SUMMARY_CACHE and not skip_understand and summary_key is None
+                and standalone.strip() != query.strip()):
+            reply, summary_key = _answer_from_summary_cache(
+                standalone, lang, document_id, context_book_id if understanding["about_open_book"] else None,
+                session_token, response_version, started, _emit, _on_delta,
+                asked=query, usage=usage, timings=timings, layer=2,
+            )
+            if reply is not None:
+                return reply, 200
+
         # ── 2. Scope ─────────────────────────────────────────────────────────
         _emit("progress", {"stage": "searching"})
         search_index.maybe_sync_in_background()
@@ -711,10 +792,18 @@ def answer_question(
             print(f"[alwaraq] Literal terms from the question: {literals}")
         # The search phrasings, embedded once (in one batch) for routing and
         # retrieval alike. The first is always the standalone question.
-        queries = [standalone] + understanding["sub_queries"]
-        if language == "en" or detect_language(query) == "en":
-            queries.append(query)
+        # English phrasings go straight after the standalone question: the
+        # rewrite step writes its sub-queries in Arabic, and appended last the
+        # reader's own English words were cut by the cap — an English book was
+        # then searched in Arabic only, and answered "no evidence".
+        english = [query] if language == "en" or detect_language(query) == "en" else []
+        queries = [standalone] + english + understanding["sub_queries"]
         queries = retrieval.prepare_queries(queries, V2_MAX_QUERIES if fast else V1_MAX_QUERIES)
+        if scope_book and retrieval.book_language(scope_book) == "en":
+            # The rewrite step's keywords are Arabic ("سيكول"); an English book
+            # needs the English words of the question.
+            understanding["keywords"] = list(dict.fromkeys(
+                question_keywords(standalone) + question_keywords(query) + understanding["keywords"]))
         vectors = None
 
         def _embed_queries() -> list[str]:
@@ -859,6 +948,7 @@ def answer_question(
             status = "ok"
             known = set(verified["cited_labels"])
             summary = strip_unknown_markers(str(composed.get("summary") or ""), known)
+            retrieval.assign_pages([passages_by_label[label] for label in verified["cited_labels"]])
             sources = {
                 label: _source_entry(passages_by_label[label], language, verified["quote_info"].get(label))
                 for label in verified["cited_labels"]
@@ -879,6 +969,7 @@ def answer_question(
                 summary = f"{summary} {strip_unknown_markers(str(composed['summary']), set())}"
             # Show the closest passages found so the reader can judge for themselves.
             closest = selected[:3] or candidates[:3]
+            retrieval.assign_pages(closest)
             sources = {}
             for i, p in enumerate(closest):
                 label = p.get("label") or f"P{i + 1}"
@@ -943,6 +1034,13 @@ def answer_question(
             )
         _after_reply(_save_turn, log_entry, exchange, session_token=session_token)
         has_memory = bool(session_token)
+        # A summary made from the book itself, and only from it, is kept for the next reader.
+        if (summary_key and status == "ok" and scope_book == summary_key[0] and not widened
+                and books_cited == [scope_book]):
+            _after_reply(summary_cache.put, summary_key[0], summary_key[1], query, {
+                "answer": answer, "sources": sources, "follow_ups": follow_ups, "answer_mode": mode,
+                "books_searched": _book_refs(books_searched, language),
+            }, query_id)
 
         return {
             "status": status,
@@ -969,6 +1067,249 @@ def answer_question(
     except Exception as e:
         print(f"[alwaraq] Error answering question: {e}")
         return {"error": str(e)}, 500
+
+
+def _answer_from_catalogue(query, lang, document_id, context_book_id, session_token, response_version,
+                           started, emit, on_delta, asked=None, usage=None, timings=None,
+                           assume_recommend=False, content_language=None, layer=1,
+                           defer_follow_ups=False) -> dict | None:
+    """
+    The v1-shaped reply for a question the book list answers, or None to run the pipeline.
+
+    Layer 1 passes the reader's question as `query`; layer 2 passes the
+    understand step's standalone question, with the reader's own in `asked`,
+    and the pipeline's usage and timings so far.
+    defer_follow_ups: "suggest another book" in a conversation needs the
+    rewrite step to carry the last request's terms ("another thriller"), so
+    layer 1 leaves it to layer 2.
+    """
+    asked = asked or query
+    t0 = time.time()
+    language = lang if lang in ("ar", "en") else detect_language(asked)
+    try:
+        found = catalogue_router.route(query, language, document_id, context_book_id,
+                                       facts=V2_BOOK_FACTS, router=V2_CATALOGUE_ROUTER, recommend=V2_RECOMMEND,
+                                       assume_recommend=assume_recommend)
+        if found and found["kind"] == "recommend":
+            if defer_follow_ups and recommend.wants_another(query):
+                return None
+            found = _shortlist_recommendation(query, language, document_id, session_token, content_language, asked)
+    except Exception as e:  # never let the shortcut fail a question
+        print(f"[alwaraq] Book list lookup failed, searching instead: {e}")
+        return None
+    if not found:
+        return None
+    usage = usage if usage is not None else {"tokens_in": 0, "tokens_out": 0}
+    pipeline_timings = timings if timings is not None else {}  # first_token lands here as the text streams
+    timings = {}
+    recommending = found["kind"] == "recommend"
+    considered = [c["book_id"] for c in found["shortlist"]] if recommending else [it["book_id"] for it in found["items"]]
+    print(f"[alwaraq] Answered from the book list (layer {layer}): {found['kind']}"
+          f"{' ' + str(found['asked']) if found.get('asked') else ''} for {considered}")
+    emit("meta", {
+        "response_version": response_version, "scope": "book" if document_id else "library",
+        "document_id": document_id, "answer_mode": "catalogue", "language": language,
+        "books_searched": _book_refs(considered, language),
+    })
+
+    if recommending:
+        timings["shortlist"] = int((time.time() - t0) * 1000)
+        summary, items, follow_ups = _write_recommendation(query, language, found, usage, emit, on_delta, timings, t0)
+        labelled = items  # labels kept from the shortlist, so the markers in the text match
+    else:
+        summary, follow_ups = found["summary"], found["follow_ups"]
+        labelled = [{**it, "label": f"P{i + 1}"} for i, it in enumerate(found["items"])]
+        on_delta(summary)
+    books = [it["book_id"] for it in labelled]
+    sources = {}
+    for it in labelled:
+        meta = _book_meta(it["book_id"], language)
+        sources[it["label"]] = {
+            "document_id": it["book_id"], "book_id": meta["book_id"], "book": it["title"], "author": it["author"],
+            "volume": None, "page": None, "chapter": None, "citation_level": "catalogue",
+            "quote": None, "quote_verbatim": None, "context_before": "", "context_after": "", "quotes": [],
+            "text": it.get("text") or it["title"], "passage_id": None, "permalink": None,
+        }
+    latency_ms = int((time.time() - started) * 1000)
+    if recommending:
+        timings = {**pipeline_timings, **timings, "total": latency_ms}
+    else:
+        timings = {**pipeline_timings, "facts": int((time.time() - t0) * 1000), "total": latency_ms}
+    answer = {"summary": summary, "sections": [], "disagreements": [], "confidence": None}
+    query_id = _new_query_id()
+    log_entry = {
+        "id": query_id, "session_token": session_token, "endpoint": "answer", "question": asked,
+        "document_id": document_id, "retrieved_ids": [],
+        "answer": {"status": "ok", "answer": answer, "sources": list(sources), "books_cited": books,
+                   "route": found["kind"], "layer": layer, "standalone_question": query},
+        "confidence": None, "latency_ms": latency_ms, "timings": timings,
+        "response_version": response_version, **usage,
+    }
+    exchange = None
+    if session_token:
+        exchange = dict(
+            session_token=session_token, domain=MEMORY_DOMAIN, question=asked,
+            answer=_compact_for_memory(summary, sources),
+            metadata={"query_id": query_id, "status": "ok", "answer_mode": "catalogue",
+                      "document_id": document_id, "books_cited": books, "sources": list(sources)},
+        )
+    _after_reply(_save_turn, log_entry, exchange, session_token=session_token)
+    return {
+        "status": "ok",
+        "query_id": query_id,
+        "document_id": document_id,
+        "scope": "book" if document_id else "library",
+        "answer_mode": "catalogue",
+        "books_searched": _book_refs(considered, language),
+        "question": asked,
+        "standalone_question": query,
+        "language": language,
+        "answer": answer,
+        "sources": sources,
+        "follow_ups": follow_ups,
+        "hasMemory": bool(session_token),
+        "timings_ms": timings,
+    }
+
+
+def _answer_from_summary_cache(query, lang, document_id, context_book_id, session_token, response_version,
+                               started, emit, on_delta, asked=None, usage=None, timings=None, layer=1,
+                               in_conversation=False) -> tuple[dict | None, tuple[str, str] | None]:
+    """
+    (the stored summary reply, None), or (None, (book, language)) for a plain
+    summary question nothing is stored for yet (the pipeline answers it and
+    stores it), or (None, None) for any other question.
+    """
+    asked = asked or query
+    t0 = time.time()
+    language = lang if lang in ("ar", "en") else detect_language(asked)
+    try:
+        book_id = summary_cache.book_for(query, document_id, context_book_id, in_conversation=in_conversation)
+        if not book_id:
+            return None, None
+        stored = summary_cache.get(book_id, language, V2_SUMMARY_CACHE_DAYS)
+    except Exception as e:  # never let the shortcut fail a question
+        print(f"[alwaraq] Summary store lookup failed, searching instead: {e}")
+        return None, None
+    if not stored:
+        print(f"[alwaraq] Summary question for {book_id} ({language}): none stored yet")
+        return None, (book_id, language)
+
+    print(f"[alwaraq] Answered from the summary store (layer {layer}) for {book_id} ({language})")
+    usage = usage if usage is not None else {"tokens_in": 0, "tokens_out": 0}
+    answer, sources = stored["answer"], stored["sources"]
+    emit("meta", {
+        "response_version": response_version, "scope": "book", "document_id": book_id,
+        "answer_mode": stored.get("answer_mode") or "evidence", "language": language,
+        "books_searched": stored.get("books_searched") or [],
+    })
+    on_delta(answer.get("summary") or "")
+    latency_ms = int((time.time() - started) * 1000)
+    timings = {**(timings or {}), "summary_cache": int((time.time() - t0) * 1000), "total": latency_ms}
+    query_id = _new_query_id()
+    log_entry = {
+        "id": query_id, "session_token": session_token, "endpoint": "answer", "question": asked,
+        "document_id": book_id, "retrieved_ids": [],
+        "answer": {"status": "ok", "answer": answer, "sources": list(sources), "books_cited": [book_id],
+                   "route": "summary_cache", "layer": layer, "standalone_question": query,
+                   "cached_from": stored.get("source_query_id")},
+        "confidence": answer.get("confidence"), "latency_ms": latency_ms, "timings": timings,
+        "response_version": response_version, **usage,
+    }
+    exchange = None
+    if session_token:
+        exchange = dict(
+            session_token=session_token, domain=MEMORY_DOMAIN, question=asked,
+            answer=_compact_for_memory(answer.get("summary") or "", sources),
+            metadata={"query_id": query_id, "status": "ok", "answer_mode": stored.get("answer_mode") or "evidence",
+                      "document_id": book_id, "books_cited": [book_id], "sources": list(sources)},
+        )
+    _after_reply(_save_turn, log_entry, exchange, session_token=session_token)
+    _after_reply(summary_cache.count_hit, book_id, language)
+    return {
+        "status": "ok",
+        "query_id": query_id,
+        "document_id": book_id,
+        "scope": "book",
+        "answer_mode": stored.get("answer_mode") or "evidence",
+        "books_searched": stored.get("books_searched") or [],
+        "question": asked,
+        "standalone_question": query,
+        "language": language,
+        "answer": answer,
+        "sources": sources,
+        "follow_ups": stored.get("follow_ups") or [],
+        "hasMemory": bool(session_token),
+        "timings_ms": timings,
+    }, None
+
+
+def _shortlist_recommendation(query, language, document_id, session_token, content_language=None,
+                              asked=None) -> dict | None:
+    """{"kind": "recommend", "shortlist": [cards with labels], "parsed"}, or None (no cards yet)."""
+    exclude = [document_id] if document_id else []
+    if recommend.wants_another(query):  # "suggest another book": not the ones just recommended
+        exclude += recent_session_books(session_token)
+    cards, parsed = recommend.shortlist(query, language, exclude, content_language=content_language,
+                                        asked=asked if asked != query else None)
+    if not cards:
+        return None
+    for i, c in enumerate(cards):
+        c["label"] = f"P{i + 1}"
+    return {"kind": "recommend", "shortlist": cards, "parsed": parsed}
+
+
+def _write_recommendation(query, language, found, usage, emit, on_delta, timings, started):
+    """(summary, cited cards as items, follow-ups): the fast model picks from the shortlist, streamed."""
+    cards = found["shortlist"]
+    by_label = {c["label"]: c for c in cards}
+    prompt = prompts.RECOMMEND_PROMPT.format(
+        question=query, reader=prompts.recommend_reader_block(found["parsed"]),
+        language=prompts.LANGUAGE_NAMES.get(language, "Arabic"),
+        books=prompts.recommend_books_block(cards, language),
+        cite_example=prompts.RECOMMEND_CITE_EXAMPLE["en" if language == "en" else "ar"],
+        young_rule=prompts.RECOMMEND_YOUNG_RULE if found["parsed"].get("young") else "",
+    )
+    text, sent = "", False
+    try:
+        for chunk in _get_stream_llm(V2_RECOMMEND_MODEL).stream(prompt):
+            meta = getattr(chunk, "usage_metadata", None) or {}
+            usage["tokens_in"] += int(meta.get("input_tokens", 0) or 0)
+            usage["tokens_out"] += int(meta.get("output_tokens", 0) or 0)
+            piece = chunk.content if isinstance(chunk.content, str) else ""
+            if piece:
+                text += piece
+                sent = True
+                on_delta(piece)
+    except AlwaraqCancelled:
+        raise
+    except Exception as e:
+        print(f"[alwaraq] Recommendation writer failed, listing the shortlist: {e}")
+        if sent:
+            emit("reset", {"reason": "retry"})
+        top = cards[:3]
+        en = language == "en"
+        lines = [f"“{c['title']}”" + (f" by {c['author']}" if en and c.get("author") else "") + f" [{c['label']}]"
+                 if en else f"«{c['title']}»" + (f" ({c.get('author_ar') or c['author']})" if c.get("author") else "")
+                 + f" [{c['label']}]" for c in top]
+        text = (("Some books from the library you may like: " + "; ".join(lines) + ".") if en
+                else ("كتب من المكتبة قد تعجبك: " + "؛ ".join(lines) + "."))
+        on_delta(text)
+    timings["write"] = int((time.time() - started) * 1000) - timings.get("shortlist", 0)
+    cited = list(dict.fromkeys(m for m in re.findall(r"\[(P\d+)\]", text) if m in by_label))
+    summary = strip_unknown_markers(text.strip(), set(cited))
+    items = []
+    for label in cited:
+        c = by_label[label]
+        author = (c.get("author") or c.get("author_ar")) if language == "en" else (c.get("author_ar") or c.get("author"))
+        items.append({"book_id": c["book_id"], "title": c["title"], "author": author, "label": label,
+                      "text": c.get("intro") or c["title"]})
+    first = items[0]["title"] if items else None
+    if language == "en":
+        follow_ups = ([f"What is “{first}” about?"] if first else []) + ["Suggest another book"]
+    else:
+        follow_ups = ([f"ما موضوع كتاب «{first}»؟"] if first else []) + ["اقترح كتاباً آخر"]
+    return summary, items, follow_ups
 
 
 def _save_turn(log_entry: dict, exchange: dict | None) -> None:
@@ -1010,11 +1351,19 @@ def get_history(session_token: str, limit: int = 50, offset: int = 0) -> list[di
 
 def record_feedback(query_id: str, feedback: int) -> bool:
     try:
-        return db.execute(
+        saved = db.execute(
             "UPDATE alwaraq_query_log SET feedback = %s WHERE id = %s::uuid", (feedback, query_id)
         ) > 0
     except (pg_errors.InvalidTextRepresentation, pg_errors.UndefinedTable):
         return False
+    if saved and feedback < 0:
+        # A summary a reader marked down is not given to the next one.
+        try:
+            if summary_cache.drop_for_feedback(query_id):
+                print(f"[alwaraq] Stored summary dropped after a thumbs down on {query_id}")
+        except Exception as e:
+            print(f"[alwaraq] Could not drop a stored summary: {e}")
+    return saved
 
 
 # ── Catalogue ────────────────────────────────────────────────────────────────

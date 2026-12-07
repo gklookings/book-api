@@ -26,7 +26,9 @@ from app.langchain.alwaraq_lib.normalize import (
     FOLD_TO,
     REMOVED_CHARS,
     normalize_arabic,
+    normalize_for_match,
     spelling_variants,
+    tokens,
 )
 
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
@@ -389,6 +391,103 @@ def expand_neighbours(passages: list[dict], chars: int | None = None) -> list[di
 
 def _same_book(row: dict | None, passage: dict) -> bool:
     return bool(row) and row["bookid"] == passage["document_id"]
+
+
+# ── Page numbers for `books` passages ─────────────────────────────────────────
+# Book text is stored as "Page Number : N <page text>" pages cut into 512-token
+# chunks, so a chunk often starts part-way through a page and carries no marker
+# of its own (long Arabic pages span several chunks). The page a passage
+# starts on is the last marker before it, in the earlier chunks of the book.
+
+_PAGE_MARK_RE = re.compile(r"Page Number\s*:?\s*(\d+)")
+PAGE_LOOKBACK_CHUNKS = 40
+
+
+def page_marks(text: str) -> list[tuple[int, int]]:
+    """(position, page) of each page marker in a stored text, in order."""
+    return [(m.start(), int(m.group(1))) for m in _PAGE_MARK_RE.finditer(text or "")]
+
+
+def assign_pages(passages: list[dict]) -> list[dict]:
+    """
+    Set `page_start` (the page the text begins on, None when unknown) on each
+    `books` passage. One query for all passages; never fails an answer.
+    """
+    targets = [
+        p for p in passages
+        if p.get("source") == "books" and p.get("chunk_id") and p.get("page") is None and "page_start" not in p
+    ]
+    need = []
+    for p in targets:
+        marks = page_marks(p["text"])
+        p["page_start"] = marks[0][1] if marks and not p["text"][: marks[0][0]].strip() else None
+        if p["page_start"] is None:
+            need.append(p)
+    if not need:
+        return passages
+    try:
+        rows = db.fetch_all(
+            """
+            SELECT t.id AS chunk_id, prev.text_content
+            FROM unnest(%s::bigint[], %s::text[]) AS t(id, bookid)
+            CROSS JOIN LATERAL (
+                SELECT b.text_content FROM books b
+                WHERE b.id < t.id AND b.id >= t.id - %s AND b.bookid = t.bookid
+                  AND b.text_content LIKE '%%Page Number%%'
+                ORDER BY b.id DESC
+                LIMIT 2
+            ) prev
+            """,
+            ([p["chunk_id"] for p in need], [p["document_id"] for p in need], PAGE_LOOKBACK_CHUNKS),
+        )
+    except Exception as e:  # page numbers are a nicety
+        print(f"[alwaraq] Page lookup failed: {e}")
+        return passages
+    earlier: dict[int, list[int]] = {}
+    for r in rows:
+        earlier.setdefault(r["chunk_id"], []).extend(n for _, n in page_marks(r["text_content"]))
+    for p in need:
+        marks = page_marks(p["text"])
+        # Chunks overlap (and neighbour context repeats the chunk before), so a
+        # marker seen earlier may sit inside this text: only pages before its
+        # first marker can be the page it starts on.
+        limit = marks[0][1] if marks else float("inf")
+        before = [n for n in earlier.get(p["chunk_id"], []) if n < limit]
+        p["page_start"] = max(before) if before else None
+    return passages
+
+
+_NORM_PAGE_MARK_RE = re.compile(r"page number (\d+)")
+
+
+def page_at(passage: dict, quote: str | None = None) -> int | None:
+    """
+    The page a quote from the passage is on (no quote: the page of the middle
+    of the passage): the last marker before it, else the page the passage
+    starts on. The quote is found in the normalized text, where the markers
+    survive as "page number N", so both positions are measured the same way.
+    """
+    if passage.get("page") is not None:
+        return passage["page"]
+    text = passage.get("text") or ""
+    position = None
+    if quote:
+        first = " ".join(tokens(quote)[:3])
+        text = normalize_for_match(text)
+        position = text.find(first) if first else -1
+        marks = [(m.start(), int(m.group(1))) for m in _NORM_PAGE_MARK_RE.finditer(text)]
+        if position < 0:
+            position = None
+    if position is None:
+        text = passage.get("text") or ""
+        marks = page_marks(text)
+        position = len(text) // 2
+    page = passage.get("page_start")
+    for at, n in marks:
+        if at > position:
+            break
+        page = n
+    return page
 
 
 # ── Search: alwaraq_passages (page-level) ────────────────────────────────────

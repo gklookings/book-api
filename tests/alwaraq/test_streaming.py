@@ -467,3 +467,23 @@ class BiographyBooksTest(_PipelineBase):
             route = self._ask({**self.DEATH, "about_previous_answer": True}, query="ومتى توفي؟")
         route.assert_not_called()
         self.assertEqual(self.retrieve.call_args_list[0].args[0], ["30", "511", "102"])
+
+
+class EnglishQuestionTest(_PipelineBase):
+    """The reader's English words survive the query cap (the rewrite step writes Arabic sub-queries)."""
+
+    def test_english_question_is_searched_in_english(self):
+        understanding = {"standalone_question": "أين ولدت ماري سيكول؟", "language": "en",
+                         "sub_queries": ["مولد سيكول", "ولادة ماري", "نشأة سيكول"], "keywords": ["سيكول"]}
+        invoke, _ = fake_llm(understanding=understanding, scores={"C1": 3, "C2": 1})
+        reply = PROSE + "\n" + DELIM + "\n" + json.dumps(CITATIONS, ensure_ascii=False)
+        with mock.patch.object(retrieval, "book_language", return_value="en"), \
+             mock.patch.object(alwaraq, "_invoke_json", side_effect=invoke), \
+             mock.patch.object(alwaraq, "_get_stream_llm", return_value=_fake_stream_llm(_chunks(reply))):
+            alwaraq.answer_question("Where was Mary Seacole born?", document_id="ib", fast=True,
+                                    on_event=lambda e, d: None)
+        args = self.retrieve.call_args
+        queries, keywords = args.args[1], args.args[2]
+        self.assertEqual(queries[1], "Where was Mary Seacole born?")
+        self.assertEqual(len(queries), 3)
+        self.assertIn("seacole", keywords)

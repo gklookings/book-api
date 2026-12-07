@@ -1,0 +1,1626 @@
+[
+ {
+  "question": "suggest a thriller english book",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 30651,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a good books",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 33515,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest some good books",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 23975,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest some intresting books",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 31950,
+  "logged_status": "ok"
+ },
+ {
+  "question": "متى توفي ابن سينا؟",
+  "document_id": "511",
+  "label": "deep",
+  "logged_ms": 13192,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Where was Mary Seacole born?",
+  "document_id": "90648",
+  "label": "deep",
+  "logged_ms": 16667,
+  "logged_status": "ok"
+ },
+ {
+  "question": "اكتب بحثاشاملا وعميقا ودقيقا عن بنى المقاومة الاجتماعية والسياسية في الأدب الروائي العربي والغربي.. مع تضمين البحث ٥٠ شاهدا متنوعا من روايات عربية وغربية محللا تحليلا أكاديميا منهجيا ذكيا ومقنعا وفق آليات المنهج النقدي السوسيولوجي.",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 31588,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "كم عدد صفحات الكتاب؟",
+  "document_id": "90648",
+  "label": "book_fact",
+  "logged_ms": 0,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Who is the author of this book?",
+  "document_id": "102",
+  "label": "book_fact",
+  "logged_ms": 0,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من هو مؤلف هذا الكتاب؟",
+  "document_id": "102",
+  "label": "book_fact",
+  "logged_ms": 0,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من مؤلف لسان العرب؟",
+  "document_id": null,
+  "label": "book_fact",
+  "logged_ms": 3697,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من هو مؤلف كتاب وفيات الأعيان؟",
+  "document_id": null,
+  "label": "book_fact",
+  "logged_ms": 0,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Who is the author of this book?",
+  "document_id": "90648",
+  "label": "book_fact",
+  "logged_ms": 13100,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Where did she travel?",
+  "document_id": "90648",
+  "label": "deep",
+  "logged_ms": 23605,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Who wrote this book?",
+  "document_id": "90648",
+  "label": "book_fact",
+  "logged_ms": 1957,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What does the author of this book say about Jamaica?",
+  "document_id": "90648",
+  "label": "deep",
+  "logged_ms": 18347,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Who wrote Wonderful Adventures of Mrs. Seacole in Many Lands?",
+  "document_id": null,
+  "label": "book_fact",
+  "logged_ms": 0,
+  "logged_status": "ok"
+ },
+ {
+  "question": "كم عدد صفحات هذا الكتاب؟",
+  "document_id": "628",
+  "label": "book_fact",
+  "logged_ms": 0,
+  "logged_status": "ok"
+ },
+ {
+  "question": "When was this book published?",
+  "document_id": "90648",
+  "label": "book_fact",
+  "logged_ms": 0,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What are some key events in Mrs. Seacole's life?",
+  "document_id": "90648",
+  "label": "deep",
+  "logged_ms": 17856,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What did Mrs. Seacole do in the Crimean War?",
+  "document_id": "90648",
+  "label": "deep",
+  "logged_ms": 13861,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary of this book",
+  "document_id": "90648",
+  "label": "book_summary",
+  "logged_ms": 17591,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary of this book?",
+  "document_id": "90648",
+  "label": "book_summary",
+  "logged_ms": 7858,
+  "logged_status": "ok"
+ },
+ {
+  "question": "فتزيا",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 25398,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "في روايات لجورج مرتن",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 20532,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "which page is خذاوند  mentioned in this book",
+  "document_id": "149",
+  "label": "deep",
+  "logged_ms": 13505,
+  "logged_status": "ok"
+ },
+ {
+  "question": "خذاوند",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 29386,
+  "logged_status": "ok"
+ },
+ {
+  "question": "خذاوند",
+  "document_id": "143",
+  "label": "deep",
+  "logged_ms": 11113,
+  "logged_status": "ok"
+ },
+ {
+  "question": "in which book",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 23770,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "What are the main themes explored in 'عبقرية الإمام'?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 19295,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What other works by Abbas Mahmoud Al-Aqqad are similar in theme?",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 29121,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What challenges did Mary Seacole face during her travels?",
+  "document_id": "90648",
+  "label": "deep",
+  "logged_ms": 6157,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "suggest a thriller books",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 19068,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What role did Mary Seacole play in the Crimean War?",
+  "document_id": "90648",
+  "label": "deep",
+  "logged_ms": 6314,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "summary",
+  "document_id": "603",
+  "label": "book_summary",
+  "logged_ms": 10824,
+  "logged_status": "ok"
+ },
+ {
+  "question": "who is Mrs Secole",
+  "document_id": "90648",
+  "label": "deep",
+  "logged_ms": 8609,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "What did Ibn Battuta say about the city of Damascus?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 18521,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What are the main themes discussed in the book?",
+  "document_id": "3066",
+  "label": "book_summary",
+  "logged_ms": 20212,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary",
+  "document_id": "3066",
+  "label": "book_summary",
+  "logged_ms": 14896,
+  "logged_status": "ok"
+ },
+ {
+  "question": "وماذا قال عن جامعها الكبير؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 17955,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary of this book",
+  "document_id": "603",
+  "label": "book_summary",
+  "logged_ms": 8990,
+  "logged_status": "ok"
+ },
+ {
+  "question": "In which year this book published",
+  "document_id": "603",
+  "label": "book_fact",
+  "logged_ms": 10674,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "What did Ibn Battuta write about Mecca?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 18633,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Who was Ibn Sina?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 31839,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a thriller book",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 24420,
+  "logged_status": "ok"
+ },
+ {
+  "question": "give me summary",
+  "document_id": "3066",
+  "label": "book_summary",
+  "logged_ms": 9398,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a book for 10 year old girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 24476,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Who was al-Mutanabbi?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 43363,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ومتى توفي؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 32092,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا قيل عن مدينة بغداد في الكتب؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 41153,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا قال ابن بطوطة عن القاهرة؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 16356,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a book for a girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 27676,
+  "logged_status": "ok"
+ },
+ {
+  "question": "متى توفي المتنبي؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 22620,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Where and when was Ibn Battuta born?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 19305,
+  "logged_status": "ok"
+ },
+ {
+  "question": "وأين دفن؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 28649,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Which books did he write?",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 34261,
+  "logged_status": "ok"
+ },
+ {
+  "question": "And what did he say about the Kaaba there?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 17829,
+  "logged_status": "ok"
+ },
+ {
+  "question": "وماذا قال عن أهلها؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 19962,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا قال ابن بطوطة عن مكة؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 19083,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What is the capital of Australia?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 24254,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "من مؤلف هذا الكتاب؟",
+  "document_id": "67",
+  "label": "book_fact",
+  "logged_ms": 14867,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Recommend a good book in English about travel",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 28081,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Who was Al-Mutanabbi and how did he die?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 26576,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من بنى مدينة بغداد؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 23042,
+  "logged_status": "ok"
+ },
+ {
+  "question": "اكتب نبذة تشويقية من سطرين عن هذا الكتاب",
+  "document_id": "67",
+  "label": "book_summary",
+  "logged_ms": 9906,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا قال ابن بطوطة عن القطارات والطائرات؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 8716,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "What did ابن بطوطة say about the women of the Maldives (ذيبة المهل)?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 16503,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Which city did Ibn Battuta call the largest city he had seen on earth?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 13158,
+  "logged_status": "ok"
+ },
+ {
+  "question": "متى خرج ابن بطوطة من طنجة؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 18518,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا قال ابن بطوطة عن مدينة الزيتون؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 21332,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ما هي أول مدينة سألتك عنها في هذه المحادثة؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 15921,
+  "logged_status": "ok"
+ },
+ {
+  "question": "وماذا عن أهلها؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 15461,
+  "logged_status": "ok"
+ },
+ {
+  "question": "وكيف وصف أسواقها؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 13158,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا قال عن مدينة الخنساء؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 16438,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ومن كان يسكنها من المسلمين؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 13407,
+  "logged_status": "ok"
+ },
+ {
+  "question": "وماذا عن مرساها؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 24858,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What did Ibn Battuta say about the port of Zaytun?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 16252,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ما هي أشهر رحلاته؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 13201,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "من هو ابن بطوطة؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 48542,
+  "logged_status": "ok"
+ },
+ {
+  "question": "الوساطة كوسيلة لتسوية المناز",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 30480,
+  "logged_status": "ok"
+ },
+ {
+  "question": "tanura@electronicvillage.org",
+  "document_id": "2155",
+  "label": "not_a_question",
+  "logged_ms": 12618,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "هرة",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 47900,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What's the summary of this book?",
+  "document_id": "91967",
+  "label": "book_summary",
+  "logged_ms": 9099,
+  "logged_status": "ok"
+ },
+ {
+  "question": "author of this book",
+  "document_id": "91966",
+  "label": "book_fact",
+  "logged_ms": 14786,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "summary",
+  "document_id": "91966",
+  "label": "book_summary",
+  "logged_ms": 8149,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "What's the summary of this book?",
+  "document_id": "91966",
+  "label": "book_summary",
+  "logged_ms": 21088,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary of this book",
+  "document_id": "91966",
+  "label": "book_summary",
+  "logged_ms": 19543,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "اقتباسات من الكتاب",
+  "document_id": "26",
+  "label": "deep",
+  "logged_ms": 19917,
+  "logged_status": "ok"
+ },
+ {
+  "question": "هل هناك أمثلة من حياة ابن حزم توضح نظرته للحب والشهوة؟",
+  "document_id": "3083",
+  "label": "deep",
+  "logged_ms": 16233,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ما هي الفروقات بين الحب والشهوة كما يراها ابن حزم؟",
+  "document_id": "3083",
+  "label": "deep",
+  "logged_ms": 13707,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماهي أبلغ ثلاث فقرات في الكتاب",
+  "document_id": "3083",
+  "label": "deep",
+  "logged_ms": 17498,
+  "logged_status": "ok"
+ },
+ {
+  "question": "جونسون",
+  "document_id": "628",
+  "label": "deep",
+  "logged_ms": 7326,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "What does it say about Johnson's Dictionary?",
+  "document_id": "628",
+  "label": "deep",
+  "logged_ms": 10524,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "انت ذكرت هذه طريفة أريد الصفحة كي أجدها",
+  "document_id": "9",
+  "label": "deep",
+  "logged_ms": 13661,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "P5Druga anegdota opisuje smiješan događaj u kojem se od glazbenika traži da više puta izvede određenu pjesmu za plemića. Nađi mi je",
+  "document_id": "9",
+  "label": "deep",
+  "logged_ms": 15784,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "Daj mi neku neobičnu طريفة iz ove knjige",
+  "document_id": "9",
+  "label": "deep",
+  "logged_ms": 18395,
+  "logged_status": "ok"
+ },
+ {
+  "question": "مجلة الرسالة",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 23361,
+  "logged_status": "ok"
+ },
+ {
+  "question": "الفروق في جودة التعليم",
+  "document_id": "2130",
+  "label": "deep",
+  "logged_ms": 12774,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "حلول لمشكلة الفروق في جودة التعليم",
+  "document_id": "2130",
+  "label": "deep",
+  "logged_ms": 18561,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "What's a summary of this book?",
+  "document_id": "26",
+  "label": "book_summary",
+  "logged_ms": 9538,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What's the summary of this book?",
+  "document_id": "9",
+  "label": "book_summary",
+  "logged_ms": 12906,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "Firuzabadi",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 33875,
+  "logged_status": "ok"
+ },
+ {
+  "question": "أين أجد عبارة روسيا المقدسة",
+  "document_id": "586",
+  "label": "deep",
+  "logged_ms": 11402,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ما هي قبيلته التي ينتسب لها",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 15884,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ما هي أهم مؤلفات محمد بن خلف الأندلسي؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 14808,
+  "logged_status": "ok"
+ },
+ {
+  "question": "أريد ترجمة عالم عاش في القرن الخامس أو أواخر القرن الرابع له رد على المتكلمين أو الأشاعرة أو المعتزلة واسمه محمد",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 36048,
+  "logged_status": "ok"
+ },
+ {
+  "question": "أريد مقالا كاملا",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 20222,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "عن أخلاق سيدنا محمد",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 37619,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ممكن مقال عن أبو بكر الصديق من 800 كلمه",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 15605,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ممكن مقال من ٨٠٠ كلمة عن سيدنا أبو بكر الصديق",
+  "document_id": "175",
+  "label": "deep",
+  "logged_ms": 14362,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "tanura@electronicvillage.org",
+  "document_id": "244",
+  "label": "not_a_question",
+  "logged_ms": 12735,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "شو الشي الجديد اللي ممكن اتعلمه من الكتاب",
+  "document_id": "628",
+  "label": "deep",
+  "logged_ms": 6318,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "الموضوع الاساسي بالكتاب",
+  "document_id": "628",
+  "label": "book_summary",
+  "logged_ms": 9762,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "search the contexts abote the drink- سويقsawiq - this drink is about ground toasted grains",
+  "document_id": "3139",
+  "label": "deep",
+  "logged_ms": 20181,
+  "logged_status": "ok"
+ },
+ {
+  "question": "search the contexts abote the drink- سويقsawiq - this drink is about ground toasted grains",
+  "document_id": "83",
+  "label": "deep",
+  "logged_ms": 17105,
+  "logged_status": "ok"
+ },
+ {
+  "question": "search",
+  "document_id": "83",
+  "label": "deep",
+  "logged_ms": 19181,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "tanura@electronicvillage.org",
+  "document_id": "91748",
+  "label": "not_a_question",
+  "logged_ms": 12399,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "hi",
+  "document_id": "90834",
+  "label": "not_a_question",
+  "logged_ms": 19125,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "tanura@electronicvillage.org",
+  "document_id": "370",
+  "label": "not_a_question",
+  "logged_ms": 26229,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ما هي الشخصيات الرئيسية في الكتاب؟",
+  "document_id": "26",
+  "label": "deep",
+  "logged_ms": 17590,
+  "logged_status": "ok"
+ },
+ {
+  "question": "what's this book about?",
+  "document_id": "26",
+  "label": "book_summary",
+  "logged_ms": 17474,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من كاتب هذا الكتاب",
+  "document_id": "26",
+  "label": "book_fact",
+  "logged_ms": 16927,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "وداعا",
+  "document_id": null,
+  "label": "not_a_question",
+  "logged_ms": 27116,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "عل عندكم مشكلة في البحث",
+  "document_id": null,
+  "label": "not_a_question",
+  "logged_ms": 25218,
+  "logged_status": "ok"
+ },
+ {
+  "question": "اذكر لي شخصية معاصرة للرسول محمد عليه افضل الصلاة والسلام",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 34628,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "صائد الفرسان ولده الحليس ودعموص",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 33288,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "عتيبة بن الحارث بن ربيع بن ثعلبة بن يربوع",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 34416,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "اكتب لي عن عتيبة بن الحارث اليربوعي",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 27463,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "هل تعرف عتيبة بن الحارث اليربوعي",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 44537,
+  "logged_status": "ok"
+ },
+ {
+  "question": "هل تعرف من هو المهلب",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 45024,
+  "logged_status": "ok"
+ },
+ {
+  "question": "هل هناك مشكلة عندكم",
+  "document_id": null,
+  "label": "not_a_question",
+  "logged_ms": 39050,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "History of Baghdad",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 44947,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من أين جاء والي الأحساء قبل  أن يكون والي ألحساء",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 19579,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ما هي تفاصيل حياة علي باشا قبل توليه ولاية الأحساء؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 36131,
+  "logged_status": "ok"
+ },
+ {
+  "question": "والي الأحساء علي باشا",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 36087,
+  "logged_status": "ok"
+ },
+ {
+  "question": "اعطيني قائمه الكتب الموجوده في الورق  في الوراق",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 25330,
+  "logged_status": "ok"
+ },
+ {
+  "question": "كتاب /ريحانة الألبا وزهرة الحياة الدنيا",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 27417,
+  "logged_status": "ok"
+ },
+ {
+  "question": "tanura@electronicvillage.org",
+  "document_id": "91117",
+  "label": "not_a_question",
+  "logged_ms": 10328,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ابحث تعريف المعرفة في كتب ابن سينا",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 21934,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "Pizza Adams Avenue",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 16232,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "كتاب الجاحظ",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 33937,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "how many books are there in the library?",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 28138,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ما هي أشهر قصائد المتنبي؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 17079,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "هل هناك ذكر للمتنبي",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 69008,
+  "logged_status": "ok"
+ },
+ {
+  "question": "اريد أنماط الصور الشعرية عند بدر شاكر السياب",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 26564,
+  "logged_status": "ok"
+ },
+ {
+  "question": "اسرد لي الكلمات التي على وزن عرب",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 37392,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "هل هناك تفاصيل إضافية عن النمر بن عثمان في الأندلس؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 17976,
+  "logged_status": "ok"
+ },
+ {
+  "question": "هل في تاريخ للنمر بن عثمان بالأندلس ؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 34773,
+  "logged_status": "ok"
+ },
+ {
+  "question": "اجدادي يقول ان حنا من النمر بن عثمان هل عبد الرحمن من النمر بن عثمان ؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 59349,
+  "logged_status": "ok"
+ },
+ {
+  "question": "احتاج اعرف نسب ابن الملجوم لأنه هو جدي",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 36734,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What additional content was included in the second edition?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 17348,
+  "logged_status": "ok"
+ },
+ {
+  "question": "which year book published",
+  "document_id": null,
+  "label": "book_fact",
+  "logged_ms": 29646,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ffffff",
+  "document_id": "91409",
+  "label": "not_a_question",
+  "logged_ms": 10474,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "summary of this book in two line",
+  "document_id": null,
+  "label": "book_summary",
+  "logged_ms": 17785,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ما هو العقل؟",
+  "document_id": "603",
+  "label": "deep",
+  "logged_ms": 25200,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ما هي المقالات والكتب التي تتحدث عن موضوع المعرفة الحسية والعقلية عند باركلي والجرجاني هات أسماء جميع الكتب التي تطرق للموضوع",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 17551,
+  "logged_status": "ok"
+ },
+ {
+  "question": "كم كتبا في المكتبة حول المعرفة الحسية والعقلية؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 27835,
+  "logged_status": "ok"
+ },
+ {
+  "question": "كيف يمكن التوفيق بين الروايات المختلفة حول وقت صلاة الفجر؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 14280,
+  "logged_status": "ok"
+ },
+ {
+  "question": "صبح کی نماز میں غلس افضل ہے یا اسفار مذاھب دلائل جوابات تحریر کریں",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 48647,
+  "logged_status": "ok"
+ },
+ {
+  "question": "هل كانت قبيلة الزبيدي نصرانية",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 31201,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "أين تقع مدينة إربد",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 17579,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "من هم آل يارد",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 22550,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ملخص أول عشرة صفح",
+  "document_id": "1020",
+  "label": "deep",
+  "logged_ms": 9407,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ملخص الفصل الأول",
+  "document_id": "1020",
+  "label": "deep",
+  "logged_ms": 11218,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "get everything about Valencia",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 18993,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What other scholars lived in Valencia?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 23198,
+  "logged_status": "ok"
+ },
+ {
+  "question": "any references to بلنسية  in arabic",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 35758,
+  "logged_status": "ok"
+ },
+ {
+  "question": "tell me all about about the city Valencia",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 29998,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "كيف ابيع الكتب",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 22982,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "هل يتوفر معجم الوسيط  او لسان العرب ؟",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 18461,
+  "logged_status": "ok"
+ },
+ {
+  "question": "هل توجد معاجم و قواميس تناولت مفهوم السلوك و العدوان و اليسلم المجتمعي",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 24166,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "هل  توجد قواميس و معاجم؟",
+  "document_id": null,
+  "label": "catalogue_lookup",
+  "logged_ms": 36502,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Suggest a good book",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 28089,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary",
+  "document_id": null,
+  "label": "book_summary",
+  "logged_ms": 28307,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "suggest a good book",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 25100,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Suggest a good book for 15 year old girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 21640,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "Suggest a book for 15 year old child",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 35256,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "who is ibn battuta",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 37247,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary",
+  "document_id": "91370",
+  "label": "book_summary",
+  "logged_ms": 24321,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest me a book for 15 year old girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 42012,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary othis book in two words",
+  "document_id": null,
+  "label": "book_summary",
+  "logged_ms": 19882,
+  "logged_status": "ok"
+ },
+ {
+  "question": "best english book for 20 year old girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 20104,
+  "logged_status": "ok"
+ },
+ {
+  "question": "best book in 2026",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 23736,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "وماذا قال عن القاهرة وأهلها؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 16499,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا قال ابن بطوطة عن مدينة الإسكندرية؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 14639,
+  "logged_status": "ok"
+ },
+ {
+  "question": "make it in single word",
+  "document_id": "91370",
+  "label": "book_summary",
+  "logged_ms": 9771,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary of this book in 2 line",
+  "document_id": "91370",
+  "label": "book_summary",
+  "logged_ms": 8830,
+  "logged_status": "ok"
+ },
+ {
+  "question": "summary of theat book in single line",
+  "document_id": null,
+  "label": "book_summary",
+  "logged_ms": 20803,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "suggest a good book in english",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 20337,
+  "logged_status": "ok"
+ },
+ {
+  "question": "please suggest a good book in english",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 32163,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a good book in english for a 15 year old girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 30113,
+  "logged_status": "ok"
+ },
+ {
+  "question": "How does Dickens portray the treatment of children in the 19th century?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 21864,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "Suggest good book in english",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 20874,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا قال ابن بطوطة عن الإسكندرية؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 22656,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من هو المتنبي وما أشهر ما قيل عنه",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 23369,
+  "logged_status": "ok"
+ },
+ {
+  "question": "any theme or character is fine",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 15245,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "?? ?? ??? ?????",
+  "document_id": "67",
+  "label": "not_a_question",
+  "logged_ms": 12237,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a good book in english for a 15 year old girl in english",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 19823,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "suggest a good book in english for a 15 year old girl",
+  "document_id": "91370",
+  "label": "recommend",
+  "logged_ms": 9577,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What themes are explored in the book?",
+  "document_id": "91370",
+  "label": "book_summary",
+  "logged_ms": 16546,
+  "logged_status": "ok"
+ },
+ {
+  "question": "fantacy",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 21098,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "suggest 3 good books in english for a 15 year old girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 27433,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest 3 good books in english for a 15 year old girl",
+  "document_id": "67",
+  "label": "recommend",
+  "logged_ms": 8739,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a good book in english for a 15 year old girl",
+  "document_id": "67",
+  "label": "recommend",
+  "logged_ms": 9929,
+  "logged_status": "ok"
+ },
+ {
+  "question": "make a 2 lined sentance that will attract a teen girl to read a novel",
+  "document_id": "67",
+  "label": "book_summary",
+  "logged_ms": 8092,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a good book in english",
+  "document_id": "67",
+  "label": "recommend",
+  "logged_ms": 28587,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a good english book",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 19090,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "create a profile for kind lear",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 30430,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a good book in english for a 12 year old girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 21371,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "who is the author of Three Essays On America",
+  "document_id": null,
+  "label": "book_fact",
+  "logged_ms": 19628,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "make a 2 lined sentence that will attract a teen girl to read this novel",
+  "document_id": null,
+  "label": "book_summary",
+  "logged_ms": 16842,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "who is the author of willioam meister",
+  "document_id": null,
+  "label": "book_fact",
+  "logged_ms": 20463,
+  "logged_status": "ok"
+ },
+ {
+  "question": "suggest a good book for a 12 year old girl",
+  "document_id": null,
+  "label": "recommend",
+  "logged_ms": 25254,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا كتب ابن بطوطة عن مدينة الزيتون في الصين؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 72175,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What did Ibn Battuta write about the \"City of Olives\" in China?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 28299,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من هو المتنبي وما أشهر ما قيل عنه؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 31552,
+  "logged_status": "ok"
+ },
+ {
+  "question": "من هو ابن جزي؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 16175,
+  "logged_status": "no_evidence"
+ },
+ {
+  "question": "ماذا قال ابن بطوطة عن مدينة الإسكندرية ومينائها؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 27238,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Which cities in Egypt did Ibn Battuta describe, and what did he say about Alexandria and its port?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 27848,
+  "logged_status": "ok"
+ },
+ {
+  "question": "How did the local tribes react to the explorers?",
+  "document_id": "91370",
+  "label": "deep",
+  "logged_ms": 21678,
+  "logged_status": "ok"
+ },
+ {
+  "question": "make a small summary in 4 lines",
+  "document_id": "91370",
+  "label": "book_summary",
+  "logged_ms": 19394,
+  "logged_status": "ok"
+ },
+ {
+  "question": "hi",
+  "document_id": "91370",
+  "label": "not_a_question",
+  "logged_ms": 28502,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What other cities in Egypt did Ibn Battuta describe?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 17033,
+  "logged_status": "ok"
+ },
+ {
+  "question": "Who is the author and what is this book about?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 21048,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What did Ibn Battuta write about the \"City of Olives\" in China?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 12078,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا كتب ابن بطوطة عن مدينة الزيتون في الصين؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 34942,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ما أخبار المتنبي في الكوفة؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 73250,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ما هي صفات الخيل العربية؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 24835,
+  "logged_status": "ok"
+ },
+ {
+  "question": "How did the historians describe Baghdad?",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 81180,
+  "logged_status": "ok"
+ },
+ {
+  "question": "ماذا كتب ابن بطوطة عن أهل الصين؟",
+  "document_id": null,
+  "label": "deep",
+  "logged_ms": 55607,
+  "logged_status": "ok"
+ },
+ {
+  "question": "What did Ibn Battuta say about the people of China?",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 15294,
+  "logged_status": "ok"
+ },
+ {
+  "question": "وماذا قال عن مرساها؟",
+  "document_id": "67",
+  "label": "deep",
+  "logged_ms": 18449,
+  "logged_status": "ok"
+ }
+]

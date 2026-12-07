@@ -10,7 +10,7 @@ import os
 import queue
 import threading
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordBearer
@@ -70,8 +70,8 @@ async def alwaraq_answer(
                       routed set. Without it such a question has no referent at all.
         lang:         "ar" | "en" answer language (default: language of the query)
         max_sources:  max passages cited (default 12, max 20)
-        response_version: "2" streams the answer as Server-Sent Events (see
-                      alwaraqFasterAnswersPlan.md): meta, progress, delta, then one
+        response_version: "2" streams the answer as Server-Sent Events:
+                      meta, progress, delta, then one
                       final (this endpoint's usual JSON body) or one failure.
                       Anything else, or nothing: the usual JSON reply, unchanged.
 
@@ -320,5 +320,55 @@ async def alwaraq_sync_search_index(_: str = Depends(require_admin)):
 async def alwaraq_search_index_status(_: str = Depends(require_admin)):
     try:
         return {**(await run_in_threadpool(alwaraq.search_index_status)), "status_code": 200}
+    except Exception as e:
+        return {"error": str(e), "status_code": 500}
+
+
+@router.post("/admin/book-facts/sync")
+async def alwaraq_sync_book_facts(_: str = Depends(require_admin)):
+    """
+    Store basic facts (publisher, date, pages, translator, ...) from the Alwaraq
+    book list for collection books that have none yet. Existing facts are kept.
+    About a minute; v2 answers "who wrote this book?" from them.
+    """
+    from app.langchain.alwaraq_lib import book_facts, recommend
+
+    def _sync():
+        result = book_facts.sync()
+        result["cards"] = recommend.build_cards()  # the new books' recommendation cards
+        return result
+
+    try:
+        return {**(await run_in_threadpool(_sync)), "status_code": 200}
+    except Exception as e:
+        return {"error": str(e), "status_code": 500}
+
+
+@router.delete("/admin/summary-cache")
+async def alwaraq_clear_summary_cache(book_id: list[str] | None = Query(None), _: str = Depends(require_admin)):
+    """
+    Forget stored book summaries (v2, migration 010): of the given book_id(s),
+    or of every book when none is given. The next ask makes a fresh one.
+    """
+    from app.langchain.alwaraq_lib import summary_cache
+
+    try:
+        dropped = await run_in_threadpool(summary_cache.drop_books, book_id)
+        return {"dropped": dropped, "status_code": 200}
+    except Exception as e:
+        return {"error": str(e), "status_code": 500}
+
+
+@router.post("/admin/book-cards/build")
+async def alwaraq_build_book_cards(force: bool = False, _: str = Depends(require_admin)):
+    """
+    Embed a recommendation card (title, author, subject, language, description)
+    for each book in alwaraq_book_facts that has none; force=true rebuilds all.
+    About a minute for the whole collection, no AI cost. v2 recommends from them.
+    """
+    from app.langchain.alwaraq_lib import recommend
+
+    try:
+        return {**(await run_in_threadpool(recommend.build_cards, force)), "status_code": 200}
     except Exception as e:
         return {"error": str(e), "status_code": 500}

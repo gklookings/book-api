@@ -343,5 +343,76 @@ class ReadOnlyBooksTableTest(unittest.TestCase):
                     self.assertNotIn(f"app.langchain.{name}", src)
 
 
+def _chunk(text, chunk_id=500, doc="b1", **extra):
+    return {"key": f"k{chunk_id}", "chunk_id": chunk_id, "document_id": doc, "text": text,
+            "source": "books", "page": None, **extra}
+
+
+class PageNumbersTest(unittest.TestCase):
+    def test_passage_that_starts_with_a_marker_needs_no_lookup(self):
+        p = _chunk("Page Number : 7 first page text Page Number : 8 second page text")
+        with mock.patch.object(retrieval.db, "fetch_all") as fa:
+            retrieval.assign_pages([p])
+        fa.assert_not_called()
+        self.assertEqual(p["page_start"], 7)
+        self.assertEqual(retrieval.page_at(p, "second page text"), 8)
+        self.assertEqual(retrieval.page_at(p, "first page text"), 7)
+
+    def test_mid_page_start_comes_from_the_earlier_chunks(self):
+        p = _chunk("rest of the page Page Number : 13 next page words")
+        rows = [{"chunk_id": 500, "text_content": "Page Number : 11 a Page Number : 12 b"}]
+        with mock.patch.object(retrieval.db, "fetch_all", return_value=rows):
+            retrieval.assign_pages([p])
+        self.assertEqual(p["page_start"], 12)
+        self.assertEqual(retrieval.page_at(p, "rest of the page"), 12)
+        self.assertEqual(retrieval.page_at(p, "next page words"), 13)
+
+    def test_marker_in_the_overlap_is_not_taken_as_the_start(self):
+        # Chunks overlap by 50 tokens: the earlier chunk ends with the same
+        # "Page Number : 13" this one holds after its first words.
+        p = _chunk("end of twelve Page Number : 13 thirteen")
+        rows = [{"chunk_id": 500, "text_content": "Page Number : 12 twelve end of twelve Page Number : 13"}]
+        with mock.patch.object(retrieval.db, "fetch_all", return_value=rows):
+            retrieval.assign_pages([p])
+        self.assertEqual(p["page_start"], 12)
+
+    def test_chunk_inside_a_long_page_has_that_page(self):
+        p = _chunk("words in the middle of a long page with no marker at all")
+        rows = [{"chunk_id": 500, "text_content": "x Page Number : 40 start of the long page"}]
+        with mock.patch.object(retrieval.db, "fetch_all", return_value=rows):
+            retrieval.assign_pages([p])
+        self.assertEqual(retrieval.page_at(p, "middle of a long page"), 40)
+        self.assertEqual(retrieval.page_at(p), 40)
+
+    def test_unknown_page_stays_none(self):
+        p = _chunk("a book stored without page markers")
+        with mock.patch.object(retrieval.db, "fetch_all", return_value=[]):
+            retrieval.assign_pages([p])
+        self.assertIsNone(retrieval.page_at(p, "without page markers"))
+
+    def test_lookup_failure_never_fails_the_answer(self):
+        p = _chunk("mid page text")
+        with mock.patch.object(retrieval.db, "fetch_all", side_effect=RuntimeError("db down")):
+            retrieval.assign_pages([p])
+        self.assertIsNone(retrieval.page_at(p))
+
+    def test_arabic_quote_with_diacritics_finds_its_page(self):
+        p = _chunk("Page Number : 3 كلام قبل Page Number : 4 وَقَالَ أَبُو الفَتْحِ نعم")
+        retrieval.assign_pages([p])
+        self.assertEqual(retrieval.page_at(p, "وقال ابو الفتح"), 4)
+
+    def test_page_indexed_passages_keep_their_page(self):
+        p = {"source": "passages", "page": 55, "text": "Page Number : 2 x"}
+        retrieval.assign_pages([p])
+        self.assertEqual(retrieval.page_at(p, "x"), 55)
+
+    def test_source_entry_carries_the_page(self):
+        p = _chunk("Page Number : 9 alpha beta gamma delta", citation_level="book")
+        retrieval.assign_pages([p])
+        with mock.patch.object(alwaraq, "_book_meta", return_value={"book_id": "1", "book": "B", "author": "A"}):
+            entry = alwaraq._source_entry(p, "en", [{"text": "alpha beta gamma", "verbatim": True}])
+        self.assertEqual(entry["page"], 9)
+
+
 if __name__ == "__main__":
     unittest.main()
