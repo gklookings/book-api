@@ -52,9 +52,9 @@ from app.server.science_museum_quiz_routes import router as science_museum_quiz_
 from app.server.alwaraq_routes import router as alwaraq_router
 try:
     from alwaraq_voice.routes import router as alwaraq_voice_router
-except ImportError as e:
-    # Voice needs pipecat-ai (Python 3.11+). If it is not installed, run every
-    # other route as usual instead of failing to start.
+except Exception as e:
+    # Voice needs pipecat-ai (Python 3.11+). If it is missing or fails to import,
+    # run every other route as usual instead of failing to start.
     alwaraq_voice_router = None
     print(f"[alwaraq-voice] disabled, voice routes not loaded: {e}")
 

@@ -33,7 +33,7 @@ Nothing separate to start: run the book-api as usual.
 
 ```bash
 cd book-api
-venv/bin/pip install "pipecat-ai[webrtc,openai,silero]==1.18.0" "sentence-transformers>=5.4"   # once; Python 3.11+
+venv/bin/pip install "pipecat-ai[webrtc,openai,silero]==1.18.0"   # once; Python 3.11+
 venv/bin/python main.py                      # http://localhost:6000/alwaraq-voice/health
 ```
 
@@ -143,9 +143,9 @@ cd ev-ai/book-api
 git pull
 # Use the same pip/python that runs aibook (its venv, if it has one).
 pip freeze > ~/aibook-freeze-before-voice.txt          # to roll back the packages if needed
-# CPU-only PyTorch first, if torch is not installed yet. Without this, pip pulls the CUDA build (several GB) on Linux.
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install "pipecat-ai[webrtc,openai,silero]==1.18.0" "sentence-transformers>=5.4"
+# Hold the existing app's packages: same major for openai/numpy, protobuf<6, and the
+# ML/LangChain stack pinned at its installed versions (the script builds this from the freeze).
+pip install -c constraints.txt "pipecat-ai[webrtc,openai,silero]==1.18.0"
 pip check
 pm2 restart aibook
 pm2 logs aibook          # look for "[alwaraq-voice] ready" (about 15-20 s after start)
@@ -153,9 +153,11 @@ curl -s https://evai.in/alwaraq-voice/health
 # {"ok":true,"configured":true,"activeCalls":0,"maxCalls":20}
 ```
 
-Install the two packages directly rather than with `pip install -r requirements.txt`. That file could not be resolved from scratch even before voice was added: its pins for tiktoken, certifi and pgvector conflict with langchain-openai and langchain-postgres. On a working local copy of the aibook environment, installing Pipecat upgraded only aiohttp (3.13 → 3.14), yarl and cryptography, added new packages, and left FastAPI (0.110.2), Uvicorn and Starlette unchanged; `pip check` was clean and the existing 286 tests passed. `requirements.txt` now lists Pipecat and sentence-transformers, with the aiohttp, aiosignal, yarl, pillow and pydantic pins relaxed to what Pipecat needs.
+Prefer `deploy_lightsail.sh`, which does all of this. Never install Pipecat without constraints: the server's packages are older than a fresh environment, and an unconstrained install upgrades openai to 3.x (langchain-openai 0.3.8 needs <2), numpy to 2.x (chromadb 0.5.5 needs <2) and protobuf to 6.x (the Google client libraries need <6). Pipecat itself only needs openai ≥1.74, numpy ≥1.26.4, protobuf ≥5.29.6 and pydantic ≥2.10.6, so a constrained install resolves to openai 1.109, numpy 1.26.4 and protobuf 5.29.6. Voice reuses the sentence-transformers already installed for the existing app; do not upgrade it (sentence-transformers 5 pulls a transformers that needs torch ≥2.4, and with an older torch every `import sentence_transformers` fails with `NameError: name 'nn' is not defined`, which also stops the existing app from starting).
 
-To roll the packages back: `pip install -r ~/aibook-freeze-before-voice.txt` (after removing the two `alwaraq_voice` lines from `app/server/api.py`, or reverting that commit).
+Do not use `pip install -r requirements.txt` on the server: that file could not be resolved from scratch even before voice was added (its tiktoken, certifi and pgvector pins conflict with langchain-openai and langchain-postgres).
+
+To roll the packages back: `grep -vE '^-e | @ ' ~/aibook-freeze-before-voice-<time>.txt > ~/restore.txt && pip install --no-deps -r ~/restore.txt && pip uninstall -y pipecat-ai`. The script does this by itself when the install breaks an import. With Pipecat gone the voice routes are skipped and the rest of the API runs as before.
 
 ### 3. Lightsail firewall: open UDP for the audio
 

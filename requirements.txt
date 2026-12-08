@@ -83,4 +83,4 @@ pgvector==0.3.6
 # The pins above for aiohttp, aiosignal, yarl, pillow and pydantic were relaxed for it.
 pipecat-ai[webrtc,openai,silero]==1.18.0
 # Used by alwaraq_voice and by the existing embedding code (chroma_store, alwaraq, ...).
-sentence-transformers>=5.4
+sentence-transformers>=3.1
