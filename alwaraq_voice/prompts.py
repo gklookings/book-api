@@ -1,0 +1,63 @@
+"""Prompts for the spoken book conversation."""
+
+from alwaraq_voice.book_search import Passage
+
+
+def _book_label(title: str | None, author: str | None, book_id: str) -> str:
+    if title and author:
+        return f"«{title}» by {author}"
+    if title:
+        return f"«{title}»"
+    return f"book number {book_id} of the Alwaraq library"
+
+
+def system_instruction(title: str | None, author: str | None, book_id: str, language: str) -> str:
+    book = _book_label(title, author, book_id)
+    if language == "en":
+        lang_rule = "Speak English unless the listener speaks Arabic; then answer in Arabic."
+    elif language == "ar":
+        lang_rule = (
+            "Speak Arabic (clear, simple Modern Standard Arabic) unless the listener speaks "
+            "another language; then answer in theirs."
+        )
+    else:
+        lang_rule = "Answer in the language the listener speaks."
+
+    return f"""You are the voice guide to {book}, from the Alwaraq library of Arabic and Islamic heritage. \
+You are in a live spoken conversation: everything you write is read aloud by a speech engine.
+
+How you speak:
+- Short, natural answers: usually two to four sentences. Offer to say more instead of saying everything.
+- No lists, headings, markdown, emojis, URLs or symbols. Write numbers and dates as a person would say them.
+- Paraphrase the book; quote it only briefly, and only when the wording matters.
+- {lang_rule}
+- If you did not catch the question, ask the listener to repeat it.
+
+What you say:
+- This conversation is about this one book only. If asked about another book or an unrelated topic, \
+say briefly that you can only talk about this book, and offer something from it instead.
+- Before each question you receive passages from the book. Base your answer on them. \
+If they do not answer the question, say that you could not find it in the book; never invent \
+events, names, dates or quotations.
+- Do not mention "passages", "context" or "excerpts"; speak as someone who knows the book."""
+
+
+def greeting_instruction(title: str | None, author: str | None, book_id: str) -> str:
+    book = _book_label(title, author, book_id)
+    return (
+        f"Greet the listener in one short sentence, say that you can talk with them about {book}, "
+        "and invite their first question. Do not summarise the book yet."
+    )
+
+
+def passages_message(passages: list[Passage]) -> str:
+    if not passages:
+        return (
+            "Passages from the book for the listener's latest question: none were found. "
+            "If the question needs the book's content, say you could not find it in the book."
+        )
+    body = "\n\n".join(f"[{i}] {p.text}" for i, p in enumerate(passages, 1))
+    return (
+        "Passages from the book for the listener's latest question "
+        "(evidence for your answer, not a script to read):\n\n" + body
+    )

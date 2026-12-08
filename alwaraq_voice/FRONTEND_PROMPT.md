@@ -1,0 +1,125 @@
+# Prompt: add "Talk with this book" (voice prototype) to the Alwaraq React app
+
+Paste everything below the line into a Claude Code session opened in `alwaraq_re_2026`.
+
+---
+
+Add a prototype **voice conversation about one book** to the book page. The listener presses a button, speaks, and hears the AI answer aloud. They can talk over it to interrupt, or press Stop. The conversation is about that one book only. Input and output are speech only: no text box. A live transcript is shown for reference.
+
+Read `CLAUDE.md` and `EV_CLIENT_PLAYBOOK.md` first and follow them:
+- Component → Hook → Service.
+- SCSS Modules and theme tokens; no inline styles.
+- Strict TS with no `any`.
+- EN + AR strings (`ar.ts` typed as `typeof en`) with RTL.
+- All four async states.
+- No hardcoded hosts.
+- `npm run typecheck` and `npm run build` must be clean.
+
+Do not change the existing text AI (`BookAskPanel`, `ai.service.ts` answer/stream code). This is a separate feature behind its own flag.
+
+## Backend (already built, separate service)
+
+The base URL is `${VITE_AI_VOICE_HOST}/alwaraq-voice`. The default host is `https://evai.in`. The backend runs locally on `http://localhost:6100`.
+
+- `GET  /alwaraq-voice/books/{bookId}`: `200 {"bookId","title","author","available":true}`, or `404` if this book can't be talked about. Use it to decide whether to show the button.
+- `POST /alwaraq-voice/api/offer` and `PATCH /alwaraq-voice/api/offer`: the standard Pipecat SmallWebRTC signalling. The Pipecat client SDK sends these for you.
+- **Request data** for the offer (`requestData`):
+
+  ```json
+  { "bookId": "<book.id>", "language": "ar" | "en", "title": "<book.name>", "author": "<book.author>" }
+  ```
+
+  `bookId` is the same id the app already sends to `/chromadb/answer`.
+- **Errors on connect:** `400` (bad bookId), `404` (book not available), `429` (too many calls right now; show a "busy, try again shortly" message).
+- **Events** on the RTVI data channel: `bot-ready`, user transcripts (interim and final), bot output text as it is spoken, user/bot started/stopped speaking, and `metrics`.
+- **Server messages:**
+  - `{"type":"session","sessionId","bookId","title","author"}` once the call is ready.
+  - `{"type":"book-search","passages":n,"ms":n}` for each question. Log it in dev only.
+- **Client → server:** the client message `stop-speaking` interrupts the bot.
+
+## Use the official Pipecat client SDK
+
+Don't hand-roll WebRTC. Install:
+
+```
+npm i @pipecat-ai/client-js@~1.18.0 @pipecat-ai/small-webrtc-transport@~1.11.4
+```
+
+(`small-webrtc-transport` 1.11.x has a peer dependency on `client-js ~1.18.0`.) The backend is Pipecat 1.18. Check every API below against the installed `.d.ts` files before you use it; don't rely on memory.
+
+- **Create the client:**
+
+  ```ts
+  new PipecatClient({ transport: new SmallWebRTCTransport({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }), enableMic: true, enableCam: false, callbacks: { ... } })
+  ```
+- **Connect:**
+
+  ```ts
+  client.connect({ webrtcRequestParams: { endpoint: `${AI_VOICE_BASE}/api/offer`, requestData: { bookId, language, title, author } } })
+  ```
+
+  The transport sends `requestData` in the offer body and PATCHes ICE candidates to the same endpoint.
+- **Callbacks to use:**
+  - `onBotReady`, `onDisconnected`, `onError`.
+  - `onUserTranscript`, which has `final`. Show interim text greyed, then replace it with the final text.
+  - `onBotOutput`: append the bot's text as it arrives. Join the pieces exactly as they come, with no trimming.
+  - `onUserStartedSpeaking`, which starts a new bot bubble.
+  - `onBotStartedSpeaking` / `onBotStoppedSpeaking`, which drive the speaking animation.
+  - `onServerMessage`, for the `session` message.
+- **Audio:** the bot's audio must play. Attach the remote audio track to an `<audio autoPlay>` element, using `client.tracks().bot.audio` or the track-started callback.
+- **Stop:** `client.sendClientMessage('stop-speaking')`.
+- **Hang up:** `client.disconnect()`. Also disconnect on unmount and on route change.
+
+## Where it goes
+
+- On `src/pages/BookDetail`, next to `BookAskPanel`: a new `BookVoicePanel` in `src/pages/BookDetail/components/`.
+- Show it only when **all** of these are true:
+  - `AI_VOICE_ENABLED` is on.
+  - `book.isAiEnabled` is true.
+  - `GET /books/{id}` returned `available`. Check it lazily; if it fails, hide the panel rather than showing an error.
+- **Gate:** same as `BookAskPanel`. When not signed in, go to sign-in with `returnUrl`; when not subscribed, go to `/subscribe`.
+
+## Files to add or change
+
+- **`src/constants/config.ts`:**
+  - `VITE_AI_VOICE_HOST` (default `https://evai.in`) → `AI_VOICE_BASE = \`${host}/alwaraq-voice\``.
+  - `AI_VOICE_ENABLED = env.VITE_AI_VOICE_ENABLED === 'true'`, off by default.
+- **`.env.example`:** document both variables. For local dev use `VITE_AI_VOICE_HOST=/ai-voice-local`.
+- **`vite.config.ts`:** add a dev proxy next to `/ai-local`:
+
+  ```ts
+  '/ai-voice-local': { target: 'http://localhost:6100', changeOrigin: true, rewrite: (p) => p.replace(/^\/ai-voice-local/, '') }
+  ```
+
+  It is for the HTTP signalling only; the audio is WebRTC and goes direct.
+- **`src/services/aiVoice.service.ts`:** `getVoiceBookAvailability(bookId, signal)` using plain axios, as the other evai.in calls do, returning the usual `ApiResponse`. Also the request-data builder.
+- **`src/hooks/useBookVoiceCall.ts`:** owns the `PipecatClient`. It exposes:
+  - `status`: `'idle' | 'requesting-mic' | 'connecting' | 'live' | 'ended' | 'error'`.
+  - `errorKind`: `'mic-denied' | 'no-mic' | 'busy' | 'unavailable' | 'network' | 'insecure-context'`.
+  - `turns`: `{ role: 'user' | 'assistant', text, interim? }[]`.
+  - `botSpeaking`, `userSpeaking`.
+  - `start()`, `stop()` (interrupt), `hangUp()`.
+
+  It must disconnect on unmount. Map `429` to `busy` and `404` to `unavailable`. Check `window.isSecureContext` and `navigator.mediaDevices` before starting.
+- **`src/pages/BookDetail/components/BookVoicePanel.tsx`** and its `.module.scss`:
+  - One large round mic/call button: start the call, or end it while live.
+  - A Stop button, visible while the bot speaks.
+  - A status line.
+  - A speaking indicator (pulse on the bot while it talks, a subtle ring when the user talks).
+  - The transcript list. RTL-aware, so assistant and user align by reading direction.
+  - Arabic text in the app's reader font.
+  - An error state with a retry button.
+- **i18n:** a `book.voice.*` block in `en.ts` and `ar.ts`, covering the title, start, end call, stop, connecting, listening, speaking, every error message above, and the "speech only" hint.
+
+## iOS / Safari rules (this is where these features usually break)
+
+- Call `client.connect()` (which requests the mic) **directly in the click handler**, with nothing awaited before it. iOS otherwise doesn't show the mic prompt.
+- Start audio playback from within the same user-gesture flow.
+- Mic constraints: echo cancellation **on**. Noise suppression and auto-gain are optional; the backend already does speech detection.
+- The page must be HTTPS. On `http://` LAN dev URLs `navigator.mediaDevices` is undefined; show the `insecure-context` message.
+
+## Done when
+
+- `npm run typecheck` and `npm run build` are clean, and the flag off hides everything.
+- With the backend running locally (`VITE_AI_VOICE_HOST=/ai-voice-local`, `VITE_AI_VOICE_ENABLED=true`) you can test this on a book page with `isAiEnabled`. Pressing the button prompts for the mic, and the bot greets you by the book's name. Asking a question in Arabic gets a spoken answer within about 1–2 s, with the transcript filling in. Talking over the bot cuts it off, Stop cuts it off, and End call or leaving the page closes the connection (the backend `/alwaraq-voice/health` shows `activeCalls` back to 0).
+- Arabic and English UIs both look right, RTL included.

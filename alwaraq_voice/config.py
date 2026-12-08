@@ -1,0 +1,95 @@
+"""
+Settings for Alwaraq Voice, read once from the environment.
+
+Each value is the first NON-EMPTY one of: the process environment,
+`alwaraq_voice/.env`, the book-api `.env` (shared database credentials and the
+OpenAI key). An empty line such as `OPENAI_API_KEY=` therefore never hides a
+value set further down. Read once at startup: restart after changing a .env.
+"""
+
+import json
+import os
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+_HERE = Path(__file__).resolve().parent
+_ENV_FILES = [dotenv_values(_HERE / ".env"), dotenv_values(_HERE.parent / ".env")]
+
+
+def _get(name: str, default: str = "") -> str:
+    value = os.environ.get(name)
+    if value:
+        return value
+    for values in _ENV_FILES:
+        if values.get(name):
+            return values[name]
+    return default
+
+
+def _int(name: str, default: int) -> int:
+    return int(_get(name, str(default)))
+
+
+def _list(name: str) -> list[str]:
+    return [v.strip() for v in _get(name).split(",") if v.strip()]
+
+
+# ── Service ──────────────────────────────────────────────────────────────────
+HOST = _get("ALWARAQ_VOICE_HOST", "0.0.0.0")
+PORT = _int("ALWARAQ_VOICE_PORT", 6100)
+# Every route lives under this prefix, so a reverse proxy can send one path to
+# this service without touching the main book-api routes.
+ROUTE_PREFIX = _get("ALWARAQ_VOICE_ROUTE_PREFIX", "/alwaraq-voice").rstrip("/")
+CORS_ORIGINS = _list("ALWARAQ_VOICE_CORS_ORIGINS")
+MAX_SESSIONS = _int("ALWARAQ_VOICE_MAX_SESSIONS", 20)
+# A call with no speech in either direction for this long is ended.
+IDLE_TIMEOUT_SECS = _int("ALWARAQ_VOICE_IDLE_TIMEOUT_SECS", 180)
+
+# STUN finds the public address; a TURN server is needed when the server or the
+# listener is behind a NAT that blocks direct UDP. JSON list of RTCIceServer
+# dicts, e.g. [{"urls": "turn:turn.example.org:3478", "username": "u", "credential": "p"}]
+ICE_SERVERS: list[dict] = json.loads(
+    _get("ALWARAQ_VOICE_ICE_SERVERS", '[{"urls": "stun:stun.l.google.com:19302"}]')
+)
+
+# ── Models ───────────────────────────────────────────────────────────────────
+OPENAI_API_KEY = _get("OPENAI_API_KEY", "")
+LLM_MODEL = _get("ALWARAQ_VOICE_LLM_MODEL", "gpt-4.1-mini")
+LLM_MAX_TOKENS = _int("ALWARAQ_VOICE_LLM_MAX_TOKENS", 400)
+# Empty = Pipecat's default streaming models for OpenAI STT / TTS.
+STT_MODEL = _get("ALWARAQ_VOICE_STT_MODEL", "")
+TTS_MODEL = _get("ALWARAQ_VOICE_TTS_MODEL", "")
+TTS_VOICE = _get("ALWARAQ_VOICE_TTS_VOICE", "marin")
+TTS_INSTRUCTIONS = _get(
+    "ALWARAQ_VOICE_TTS_INSTRUCTIONS",
+    "Speak like a calm, warm storyteller. Pronounce Arabic in clear Modern Standard Arabic.",
+)
+# Audio kept from just before the listener starts speaking and sent with the
+# speech, so the first word is not clipped. Only speech reaches STT (see stt.py).
+STT_PREROLL_SECS = float(_get("ALWARAQ_VOICE_STT_PREROLL_SECS", "1.0"))
+# Language the listener speaks: "ar", "en", or "auto" (let the model detect it).
+# The client may override it per call.
+DEFAULT_LANGUAGE = _get("ALWARAQ_VOICE_LANGUAGE", "ar")
+
+# ── Retrieval ────────────────────────────────────────────────────────────────
+# Must match the model the `books` table embeddings were built with.
+EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+TOP_K = _int("ALWARAQ_VOICE_TOP_K", 4)
+PASSAGE_MAX_CHARS = _int("ALWARAQ_VOICE_PASSAGE_MAX_CHARS", 1500)
+# Earlier user turns folded into the search text, so a follow-up such as
+# "and what happened to him after that?" still finds the right passages.
+SEARCH_PREVIOUS_TURNS = _int("ALWARAQ_VOICE_SEARCH_PREVIOUS_TURNS", 1)
+# Conversation messages sent to the LLM (the rest of the call stays stored).
+MAX_HISTORY_MESSAGES = _int("ALWARAQ_VOICE_MAX_HISTORY_MESSAGES", 12)
+
+# ── Database (read-only) ─────────────────────────────────────────────────────
+DB_URL = _get("ALWARAQ_VOICE_DB_URL", "")
+DB_HOST = _get(
+    "ALWARAQ_VOICE_DB_HOST", "ai-books-instance-1.cncnbuvqyldu.eu-central-1.rds.amazonaws.com"
+)
+DB_NAME = _get("ALWARAQ_VOICE_DB_NAME", "books")
+DB_USER = _get("ALWARAQ_VOICE_DB_USER") or _get("POSTGRES_USER", "")
+DB_PASSWORD = _get("ALWARAQ_VOICE_DB_PASSWORD") or _get("POSTGRES_PASSWORD", "")
+DB_POOL_MAX = _int("ALWARAQ_VOICE_DB_POOL_MAX", 8)
+DB_STATEMENT_TIMEOUT_MS = _int("ALWARAQ_VOICE_DB_STATEMENT_TIMEOUT_MS", 5000)
