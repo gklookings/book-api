@@ -74,7 +74,9 @@ for m in mods:
 "$PYTHON" -c "$PROBE" 2>/dev/null | sort > "$WORK/imports-before.txt"
 grep -qx sentence_transformers "$WORK/imports-before.txt" \
   || fail "sentence_transformers does not import in this Python even before installing anything (run: $PYTHON -c 'import sentence_transformers')"
-"${PIP[@]}" check 2>/dev/null | sort > "$WORK/check-before.txt" || true
+# Compare conflicts without the installed version ("..., but you have X 1.2"), so a
+# conflict that existed before does not count as new when the version moves.
+"${PIP[@]}" check 2>/dev/null | sed 's/, but you have .*//' | sort > "$WORK/check-before.txt" || true
 
 # Hold the existing app's packages where they are. Pipecat only needs openai>=1.74,
 # numpy>=1.26.4, protobuf>=5.29.6 and pydantic>=2.10.6, so openai/numpy/protobuf
@@ -122,7 +124,7 @@ fi
 
 "$PYTHON" -c "$PROBE" 2>/dev/null | sort > "$WORK/imports-after.txt"
 BROKEN="$(comm -23 "$WORK/imports-before.txt" "$WORK/imports-after.txt" | tr '\n' ' ')"
-"${PIP[@]}" check 2>/dev/null | sort > "$WORK/check-after.txt" || true
+"${PIP[@]}" check 2>/dev/null | sed 's/, but you have .*//' | sort > "$WORK/check-after.txt" || true
 NEWCONFLICTS="$(comm -13 "$WORK/check-before.txt" "$WORK/check-after.txt" | grep -v '^No broken' || true)"
 VOICE_OK=1; "$PYTHON" -c "import pipecat.transports.smallwebrtc.connection, aiortc, sentence_transformers" || VOICE_OK=""
 
