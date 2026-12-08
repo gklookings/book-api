@@ -17,9 +17,13 @@ Read `CLAUDE.md` and `EV_CLIENT_PLAYBOOK.md` first and follow them:
 
 Do not change the existing text AI (`BookAskPanel`, `ai.service.ts` answer/stream code). This is a separate feature behind its own flag.
 
-## Backend (already built, separate service)
+## Backend (live in production)
 
-The base URL is `${AI_ORIGIN}/alwaraq-voice`: the same evai.in backend (and the same `VITE_AI_HOST` setting) as the existing AI calls. Locally the backend is the usual `http://localhost:6000`, reached through the existing `/ai-local` dev proxy.
+The base URL is `${AI_ORIGIN}/alwaraq-voice`: the same evai.in backend (and the same `VITE_AI_HOST` setting) as the existing AI calls. It is **live at `https://evai.in/alwaraq-voice`** and has been tested end to end there (connect, greeting, Arabic question, spoken answer about 2 s after the question). CORS is open to the app's origins, as for the other evai.in routes, so the app can develop and test against production directly with the default `VITE_AI_HOST`; no local backend is needed. A local backend (`http://localhost:6000` through the existing `/ai-local` dev proxy) works the same way.
+
+- Health check: `GET https://evai.in/alwaraq-voice/health` → `{"ok":true,"configured":true,"activeCalls":0,"maxCalls":20}`.
+- Known-good test book: id `331` (تاريخ مكة المشرفة والمسجد الحرام). Ask "من بنى الكعبة؟".
+- Every call uses paid OpenAI speech and model time while it is open. The backend ends a call after 180 s of silence, but the app must hang up as soon as the panel closes or the page changes.
 
 - `GET  /alwaraq-voice/books/{bookId}`: `200 {"bookId","title","author","available":true}`, or `404` if this book can't be talked about. Use it to decide whether to show the button.
 - `POST /alwaraq-voice/api/offer` and `PATCH /alwaraq-voice/api/offer`: the standard Pipecat SmallWebRTC signalling. The Pipecat client SDK sends these for you.
@@ -85,7 +89,6 @@ npm i @pipecat-ai/client-js@~1.18.0 @pipecat-ai/small-webrtc-transport@~1.11.4
   - `AI_VOICE_BASE = \`${AI_ORIGIN}/alwaraq-voice\``, built from the same `AI_ORIGIN` (`VITE_AI_HOST`, default `https://evai.in`) as the existing `AI_HOSTS`. Voice is served by the same backend as the other AI routes, so there is no separate host setting.
   - `AI_VOICE_ENABLED = env.VITE_AI_VOICE_ENABLED === 'true'`, off by default.
 - **`.env.example`:** document `VITE_AI_VOICE_ENABLED`. For local dev the existing `VITE_AI_HOST=/ai-local` and its `vite.config.ts` proxy (to `http://localhost:6000`) already cover the voice HTTP calls; do not add another proxy. The proxy only carries the signalling; the audio itself is WebRTC and goes directly between the browser and the backend.
-  It is for the HTTP signalling only; the audio is WebRTC and goes direct.
 - **`src/services/aiVoice.service.ts`:** `getVoiceBookAvailability(bookId, signal)` using plain axios, as the other evai.in calls do, returning the usual `ApiResponse`. Also the request-data builder.
 - **`src/hooks/useBookVoiceCall.ts`:** owns the `PipecatClient`. It exposes:
   - `status`: `'idle' | 'requesting-mic' | 'connecting' | 'live' | 'ended' | 'error'`.
@@ -115,5 +118,5 @@ npm i @pipecat-ai/client-js@~1.18.0 @pipecat-ai/small-webrtc-transport@~1.11.4
 ## Done when
 
 - `npm run typecheck` and `npm run build` are clean, and the flag off hides everything.
-- With the backend running locally (`VITE_AI_HOST=/ai-local`, `VITE_AI_VOICE_ENABLED=true`) you can test this on a book page with `isAiEnabled`. Pressing the button prompts for the mic, and the bot greets you by the book's name. Asking a question in Arabic gets a spoken answer within about 2–3 s, with the transcript filling in. Talking over the bot cuts it off, Stop cuts it off, and End call or leaving the page closes the connection (the backend `/alwaraq-voice/health` shows `activeCalls` back to 0).
+- With `VITE_AI_VOICE_ENABLED=true` (against production, or a local backend with `VITE_AI_HOST=/ai-local`) you can test this on a book page with `isAiEnabled`, for example book `331`. Pressing the button prompts for the mic, and the bot greets you by the book's name. Asking a question in Arabic gets a spoken answer within about 2–3 s, with the transcript filling in. Talking over the bot cuts it off, Stop cuts it off, and End call or leaving the page closes the connection (the backend `/alwaraq-voice/health` shows `activeCalls` back to 0).
 - Arabic and English UIs both look right, RTL included.
