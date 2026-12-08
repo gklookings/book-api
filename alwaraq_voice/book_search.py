@@ -7,6 +7,7 @@ filtered by a single bookid. The distance is computed over that book's rows only
 the whole library and, used with a bookid filter, can return too few rows.
 """
 
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -17,6 +18,27 @@ from alwaraq_voice import config, db
 
 _model = None
 _model_lock = threading.Lock()
+
+# The main app already loads this same model when it starts (module name, name of
+# its model-name variable, name of its model variable). Running in that process,
+# voice uses that copy instead of loading another ~1 GB one. Only modules that are
+# already imported are looked at: nothing is imported from here.
+_LOADED_ELSEWHERE = (
+    ("app.langchain.chroma_store", "embedding_model", "sentence_transformer_ef"),
+    ("app.langchain.batuta_books", "embedding_model", "sentence_transformer_ef"),
+    ("app.langchain.alwaraq_lib.retrieval", "EMBEDDING_MODEL", "_model"),
+)
+
+
+def _already_loaded_model():
+    for module_name, name_attr, model_attr in _LOADED_ELSEWHERE:
+        module = sys.modules.get(module_name)
+        if module is None or getattr(module, name_attr, None) != config.EMBEDDING_MODEL:
+            continue
+        model = getattr(module, model_attr, None)
+        if model is not None and callable(getattr(model, "encode", None)):
+            return module_name, model
+    return None
 
 
 @dataclass(frozen=True)
@@ -38,9 +60,14 @@ def _get_model():
     if _model is None:
         with _model_lock:
             if _model is None:
-                from sentence_transformers import SentenceTransformer
+                found = _already_loaded_model()
+                if found:
+                    logger.info(f"[alwaraq-voice] using the embedding model already loaded by {found[0]}")
+                    _model = found[1]
+                else:
+                    from sentence_transformers import SentenceTransformer
 
-                _model = SentenceTransformer(config.EMBEDDING_MODEL)
+                    _model = SentenceTransformer(config.EMBEDDING_MODEL)
     return _model
 
 

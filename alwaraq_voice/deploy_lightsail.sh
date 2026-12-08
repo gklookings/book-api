@@ -42,9 +42,9 @@ echo "PM2 runs aibook with:   $(pm2 jlist 2>/dev/null | "$PYTHON" -c "import jso
   || fail "Python $PYVER is too old: Pipecat needs 3.11 or newer. aibook has to move to a newer Python first (see alwaraq_voice/README.md, Deploy, step 1)."
 
 AVAIL_MB="$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
-echo "Memory available: ${AVAIL_MB} MB (voice needs about 1500 MB more)"
-if [ "$AVAIL_MB" -lt 1500 ] && [ "${FORCE:-0}" != "1" ]; then
-  fail "less than 1500 MB of memory available; move to a bigger Lightsail plan, or re-run with FORCE=1 to continue anyway"
+echo "Memory available: ${AVAIL_MB} MB (voice adds about 150 MB, plus about 10-20 MB per active call; it reuses the embedding model aibook already loads)"
+if [ "$AVAIL_MB" -lt 500 ] && [ "${FORCE:-0}" != "1" ]; then
+  fail "less than 500 MB of memory available; move to a bigger Lightsail plan, or re-run with FORCE=1 to continue anyway"
 fi
 
 FREE_DISK_MB="$(df -Pm . | awk 'NR==2 {print $4}')"

@@ -129,12 +129,12 @@ The script does steps 1, 2 and 4 below. It checks Python, memory and disk first,
 
 ```bash
 python3 --version   # Pipecat needs 3.11 or newer; this now applies to the whole book-api
-free -h             # voice adds about 1-1.5 GB to aibook (its own copy of the embedding model + call buffers)
+free -h             # voice adds about 150 MB to aibook, plus about 10-20 MB per active call
 ```
 
 If the server runs aibook on Python older than 3.11, aibook itself has to move to a newer Python first: create a new venv with 3.11+ (for example with `uv python install 3.12`), install `requirements.txt` into it, and point the `aibook` PM2 process at it. Test that before deploying voice.
 
-If `free -h` shows less than about 1.5 GB available with aibook running, move to a bigger Lightsail plan first.
+Voice uses the copy of `paraphrase-multilingual-mpnet-base-v2` that aibook already loads at startup (`app/langchain/chroma_store.py`), so it does not load a second ~1 GB one. If `free -h` shows less than about 500 MB available with aibook running, move to a bigger Lightsail plan first.
 
 ### 2. Install and restart
 
