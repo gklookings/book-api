@@ -1,8 +1,11 @@
 """
 HTTP side of Alwaraq Voice: the WebRTC handshake and a book check.
 
-Routes (all under ALWARAQ_VOICE_ROUTE_PREFIX, default /alwaraq-voice):
-    GET   /health                 service is up
+An APIRouter included by the main book-api app (`app/server/api.py`), so voice
+runs in the same process and on the same port as the other AI modules.
+
+Routes (under ALWARAQ_VOICE_ROUTE_PREFIX, default /alwaraq-voice):
+    GET   /health                 voice is up (and has an OpenAI key)
     GET   /books/{book_id}        can this book be talked about? (+ title/author if known)
     POST  /api/offer              WebRTC offer -> answer; starts the call
     PATCH /api/offer              trickled ICE candidates
@@ -11,19 +14,14 @@ POST /api/offer takes the body the Pipecat SmallWebRTC client sends:
     {"sdp": "...", "type": "offer", "pc_id": null, "restart_pc": false,
      "requestData": {"bookId": "603", "language": "ar", "title": "...", "author": "..."}}
 `request_data` (snake_case) is accepted too. bookId is required for a new call.
-
-Run from the book-api folder:
-    alwaraq_voice/.venv/bin/python -m alwaraq_voice.server
 """
 
 import asyncio
 import re
+import threading
 import uuid
-from contextlib import asynccontextmanager
 
-import uvicorn
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from loguru import logger
 from pipecat.transports.smallwebrtc.connection import IceServer, SmallWebRTCConnection
 from pipecat.transports.smallwebrtc.request_handler import (
@@ -36,11 +34,38 @@ from pipecat.transports.smallwebrtc.request_handler import (
 from alwaraq_voice import book_search, config, db
 from alwaraq_voice.bot import CallSettings, run_call
 
+router = APIRouter(prefix=config.ROUTE_PREFIX, tags=["alwaraq-voice"])
+
 _BOOK_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 _LANGUAGES = {"ar", "en", "auto"}
 
 _handler = SmallWebRTCRequestHandler(ice_servers=[IceServer(**s) for s in config.ICE_SERVERS])
 _active_calls: dict[str, asyncio.Task | None] = {}
+
+
+def _warm_up() -> None:
+    logger.info("[alwaraq-voice] loading the embedding model and opening the database pool")
+    try:
+        book_search.warm_up()
+        book_search.book_exists("1")
+        logger.info("[alwaraq-voice] ready")
+    except Exception as e:
+        logger.error(f"[alwaraq-voice] warm-up failed (calls will retry on demand): {e}")
+
+
+@router.on_event("startup")
+def _on_startup() -> None:
+    if not config.OPENAI_API_KEY:
+        logger.warning("[alwaraq-voice] OPENAI_API_KEY is not set: voice calls will be refused")
+    # In the background, like the Alwaraq text routes: the rest of the app
+    # starts serving immediately instead of waiting ~15 s for the model.
+    threading.Thread(target=_warm_up, daemon=True).start()
+
+
+@router.on_event("shutdown")
+async def _on_shutdown() -> None:
+    await _handler.close()
+    db.close()
 
 
 def _clean(value, limit: int = 300) -> str | None:
@@ -63,35 +88,7 @@ async def _book_or_404(book_id: str) -> book_search.BookInfo:
     return await asyncio.to_thread(book_search.book_info, book_id)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    if not config.OPENAI_API_KEY:
-        logger.warning("[alwaraq-voice] OPENAI_API_KEY is not set: calls will fail")
-    logger.info("[alwaraq-voice] loading the embedding model and opening the database pool")
-    await asyncio.to_thread(book_search.warm_up)
-    try:
-        await asyncio.to_thread(book_search.book_exists, "1")
-    except Exception as e:
-        logger.error(f"[alwaraq-voice] database not reachable at startup: {e}")
-    logger.info("[alwaraq-voice] ready")
-    yield
-    await _handler.close()
-    db.close()
-
-
-app = FastAPI(title="Alwaraq Voice", lifespan=lifespan)
-if config.CORS_ORIGINS:
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=config.CORS_ORIGINS,
-        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-        allow_headers=["*"],
-    )
-
-P = config.ROUTE_PREFIX
-
-
-@app.get(f"{P}/health")
+@router.get("/health")
 async def health():
     return {
         "ok": True,
@@ -101,13 +98,13 @@ async def health():
     }
 
 
-@app.get(f"{P}/books/{{book_id}}")
+@router.get("/books/{book_id}")
 async def book(book_id: str):
     info = await _book_or_404(_valid_book_id(book_id))
     return {"bookId": info.book_id, "title": info.title, "author": info.author, "available": True}
 
 
-@app.post(f"{P}/api/offer")
+@router.post("/api/offer")
 async def offer(request: Request, background_tasks: BackgroundTasks):
     body = await request.json()
     if not isinstance(body, dict) or not body.get("sdp") or not body.get("type"):
@@ -176,7 +173,7 @@ async def _run_tracked(connection: SmallWebRTCConnection, call: CallSettings) ->
             logger.warning(f"[alwaraq-voice] disconnect after call end: {e}")
 
 
-@app.patch(f"{P}/api/offer")
+@router.patch("/api/offer")
 async def ice_candidate(request: Request):
     body = await request.json()
     try:
@@ -188,7 +185,3 @@ async def ice_candidate(request: Request):
         raise HTTPException(status_code=400, detail=f"Invalid ICE patch: {e}")
     await _handler.handle_patch_request(patch)
     return {"status": "success"}
-
-
-if __name__ == "__main__":
-    uvicorn.run(app, host=config.HOST, port=config.PORT)

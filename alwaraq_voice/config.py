@@ -31,17 +31,8 @@ def _int(name: str, default: int) -> int:
     return int(_get(name, str(default)))
 
 
-def _list(name: str) -> list[str]:
-    return [v.strip() for v in _get(name).split(",") if v.strip()]
-
-
-# ── Service ──────────────────────────────────────────────────────────────────
-HOST = _get("ALWARAQ_VOICE_HOST", "0.0.0.0")
-PORT = _int("ALWARAQ_VOICE_PORT", 6100)
-# Every route lives under this prefix, so a reverse proxy can send one path to
-# this service without touching the main book-api routes.
+# ── Routes (served by the main book-api app) ────────────────────────────────
 ROUTE_PREFIX = _get("ALWARAQ_VOICE_ROUTE_PREFIX", "/alwaraq-voice").rstrip("/")
-CORS_ORIGINS = _list("ALWARAQ_VOICE_CORS_ORIGINS")
 MAX_SESSIONS = _int("ALWARAQ_VOICE_MAX_SESSIONS", 20)
 # A call with no speech in either direction for this long is ended.
 IDLE_TIMEOUT_SECS = _int("ALWARAQ_VOICE_IDLE_TIMEOUT_SECS", 180)

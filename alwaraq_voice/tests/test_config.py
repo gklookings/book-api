@@ -2,7 +2,7 @@
 
 import pytest
 
-pytest.importorskip("pipecat")  # skipped when run from the main book-api venv
+pytest.importorskip("pipecat")  # skipped where Pipecat is not installed
 
 from alwaraq_voice import config  # noqa: E402
 

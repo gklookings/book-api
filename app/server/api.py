@@ -50,6 +50,13 @@ from app.langchain.cinema import query_cinema
 from app.server.cinemapedia_quiz_routes import router as cinemapedia_quiz_router
 from app.server.science_museum_quiz_routes import router as science_museum_quiz_router
 from app.server.alwaraq_routes import router as alwaraq_router
+try:
+    from alwaraq_voice.routes import router as alwaraq_voice_router
+except ImportError as e:
+    # Voice needs pipecat-ai (Python 3.11+). If it is not installed, run every
+    # other route as usual instead of failing to start.
+    alwaraq_voice_router = None
+    print(f"[alwaraq-voice] disabled, voice routes not loaded: {e}")
 
 from app.langchain.scientist import (
     give_clue,
@@ -67,6 +74,8 @@ app = FastAPI()
 app.include_router(cinemapedia_quiz_router)
 app.include_router(science_museum_quiz_router)
 app.include_router(alwaraq_router)
+if alwaraq_voice_router is not None:
+    app.include_router(alwaraq_voice_router)
 
 origins = [
     "*",

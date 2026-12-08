@@ -2,7 +2,7 @@
 
 import pytest
 
-pytest.importorskip("pipecat")  # skipped when run from the main book-api venv
+pytest.importorskip("pipecat")  # skipped where Pipecat is not installed
 
 from pipecat.frames.frames import LLMContextFrame  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402

@@ -19,7 +19,7 @@ Do not change the existing text AI (`BookAskPanel`, `ai.service.ts` answer/strea
 
 ## Backend (already built, separate service)
 
-The base URL is `${VITE_AI_VOICE_HOST}/alwaraq-voice`. The default host is `https://evai.in`. The backend runs locally on `http://localhost:6100`.
+The base URL is `${AI_ORIGIN}/alwaraq-voice`: the same evai.in backend (and the same `VITE_AI_HOST` setting) as the existing AI calls. Locally the backend is the usual `http://localhost:6000`, reached through the existing `/ai-local` dev proxy.
 
 - `GET  /alwaraq-voice/books/{bookId}`: `200 {"bookId","title","author","available":true}`, or `404` if this book can't be talked about. Use it to decide whether to show the button.
 - `POST /alwaraq-voice/api/offer` and `PATCH /alwaraq-voice/api/offer`: the standard Pipecat SmallWebRTC signalling. The Pipecat client SDK sends these for you.
@@ -82,15 +82,9 @@ npm i @pipecat-ai/client-js@~1.18.0 @pipecat-ai/small-webrtc-transport@~1.11.4
 ## Files to add or change
 
 - **`src/constants/config.ts`:**
-  - `VITE_AI_VOICE_HOST` (default `https://evai.in`) → `AI_VOICE_BASE = \`${host}/alwaraq-voice\``.
+  - `AI_VOICE_BASE = \`${AI_ORIGIN}/alwaraq-voice\``, built from the same `AI_ORIGIN` (`VITE_AI_HOST`, default `https://evai.in`) as the existing `AI_HOSTS`. Voice is served by the same backend as the other AI routes, so there is no separate host setting.
   - `AI_VOICE_ENABLED = env.VITE_AI_VOICE_ENABLED === 'true'`, off by default.
-- **`.env.example`:** document both variables. For local dev use `VITE_AI_VOICE_HOST=/ai-voice-local`.
-- **`vite.config.ts`:** add a dev proxy next to `/ai-local`:
-
-  ```ts
-  '/ai-voice-local': { target: 'http://localhost:6100', changeOrigin: true, rewrite: (p) => p.replace(/^\/ai-voice-local/, '') }
-  ```
-
+- **`.env.example`:** document `VITE_AI_VOICE_ENABLED`. For local dev the existing `VITE_AI_HOST=/ai-local` and its `vite.config.ts` proxy (to `http://localhost:6000`) already cover the voice HTTP calls; do not add another proxy. The proxy only carries the signalling; the audio itself is WebRTC and goes directly between the browser and the backend.
   It is for the HTTP signalling only; the audio is WebRTC and goes direct.
 - **`src/services/aiVoice.service.ts`:** `getVoiceBookAvailability(bookId, signal)` using plain axios, as the other evai.in calls do, returning the usual `ApiResponse`. Also the request-data builder.
 - **`src/hooks/useBookVoiceCall.ts`:** owns the `PipecatClient`. It exposes:
@@ -121,5 +115,5 @@ npm i @pipecat-ai/client-js@~1.18.0 @pipecat-ai/small-webrtc-transport@~1.11.4
 ## Done when
 
 - `npm run typecheck` and `npm run build` are clean, and the flag off hides everything.
-- With the backend running locally (`VITE_AI_VOICE_HOST=/ai-voice-local`, `VITE_AI_VOICE_ENABLED=true`) you can test this on a book page with `isAiEnabled`. Pressing the button prompts for the mic, and the bot greets you by the book's name. Asking a question in Arabic gets a spoken answer within about 1–2 s, with the transcript filling in. Talking over the bot cuts it off, Stop cuts it off, and End call or leaving the page closes the connection (the backend `/alwaraq-voice/health` shows `activeCalls` back to 0).
+- With the backend running locally (`VITE_AI_HOST=/ai-local`, `VITE_AI_VOICE_ENABLED=true`) you can test this on a book page with `isAiEnabled`. Pressing the button prompts for the mic, and the bot greets you by the book's name. Asking a question in Arabic gets a spoken answer within about 2–3 s, with the transcript filling in. Talking over the bot cuts it off, Stop cuts it off, and End call or leaving the page closes the connection (the backend `/alwaraq-voice/health` shows `activeCalls` back to 0).
 - Arabic and English UIs both look right, RTL included.

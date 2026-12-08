@@ -2,11 +2,13 @@
 
 import pytest
 
-pytest.importorskip("pipecat")  # skipped when run from the main book-api venv
+pytest.importorskip("pipecat")  # skipped where Pipecat is not installed
 
+from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from alwaraq_voice import book_search, config, server  # noqa: E402
+from alwaraq_voice import book_search, config  # noqa: E402
+from alwaraq_voice import routes as server  # noqa: E402
 
 OFFER = {"sdp": "v=0", "type": "offer"}
 
@@ -20,7 +22,9 @@ def client(monkeypatch):
         book_search, "book_info", lambda book_id: book_search.BookInfo(book_id, "ديوان المتنبي", None)
     )
     server._active_calls.clear()
-    with TestClient(server.app) as c:
+    app = FastAPI()
+    app.include_router(server.router)
+    with TestClient(app) as c:
         yield c
     server._active_calls.clear()
 
