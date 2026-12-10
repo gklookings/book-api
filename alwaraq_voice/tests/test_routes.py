@@ -86,3 +86,43 @@ def test_ice_patch_unknown_peer(client):
 
 def test_ice_patch_malformed(client):
     assert client.patch(f"{P}/api/offer", json={"candidates": []}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "data, expected",
+    [
+        ({"greeting": True}, True),
+        ({"greeting": False}, False),
+        ({}, True),  # the web client does not send it
+        ({"greeting": "false"}, True),  # only a real JSON boolean counts
+        ({"greeting": 0}, True),
+        ({"greeting": None}, True),
+    ],
+)
+def test_parse_greeting(data, expected):
+    assert server.parse_greeting({"bookId": "603", **data}) is expected
+
+
+@pytest.mark.parametrize("greeting, expected", [(False, False), (True, True), ("false", True), (None, True)])
+def test_offer_passes_greeting_to_the_call(client, monkeypatch, greeting, expected):
+    started = []
+
+    class FakeHandler:
+        async def handle_web_request(self, request, on_connection):
+            await on_connection(object())
+            return {"pc_id": "pc-test", "sdp": "v=0", "type": "answer"}
+
+        async def close(self):  # called on app shutdown
+            pass
+
+    async def fake_run_tracked(connection, call):
+        started.append(call)
+
+    monkeypatch.setattr(server, "_handler", FakeHandler())
+    monkeypatch.setattr(server, "_run_tracked", fake_run_tracked)
+    data = {"bookId": "603", "language": "en"}
+    if greeting is not None:
+        data["greeting"] = greeting
+    r = client.post(f"{P}/api/offer", json={**OFFER, "requestData": data})
+    assert r.status_code == 200
+    assert [c.greeting for c in started] == [expected]

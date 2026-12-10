@@ -11,7 +11,9 @@ def _book_label(title: str | None, author: str | None, book_id: str) -> str:
     return f"book number {book_id} of the Alwaraq library"
 
 
-def system_instruction(title: str | None, author: str | None, book_id: str, language: str) -> str:
+def system_instruction(
+    title: str | None, author: str | None, book_id: str, language: str, *, greeting: bool = True
+) -> str:
     book = _book_label(title, author, book_id)
     if language == "en":
         lang_rule = "Speak English unless the listener speaks Arabic; then answer in Arabic."
@@ -23,7 +25,7 @@ def system_instruction(title: str | None, author: str | None, book_id: str, lang
     else:
         lang_rule = "Answer in the language the listener speaks."
 
-    return f"""You are the voice guide to {book}, from the Alwaraq library of Arabic and Islamic heritage. \
+    prompt = f"""You are the voice guide to {book}, from the Alwaraq library of Arabic and Islamic heritage. \
 You are in a live spoken conversation: everything you write is read aloud by a speech engine.
 
 How you speak:
@@ -40,6 +42,14 @@ say briefly that you can only talk about this book, and offer something from it 
 If they do not answer the question, say that you could not find it in the book; never invent \
 events, names, dates or quotations.
 - Do not mention "passages", "context" or "excerpts"; speak as someone who knows the book."""
+    if not greeting:
+        # Unchanged prompt when there is a greeting, so the web conversation stays as it was.
+        prompt += (
+            "\n\nThe listener speaks first: you have not greeted them. Answer their first question "
+            "directly; you may name the book briefly in that first answer if it sounds natural, "
+            "but do not add a separate welcome."
+        )
+    return prompt
 
 
 def greeting_instruction(title: str | None, author: str | None, book_id: str) -> str:

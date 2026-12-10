@@ -12,8 +12,11 @@ Routes (under ALWARAQ_VOICE_ROUTE_PREFIX, default /alwaraq-voice):
 
 POST /api/offer takes the body the Pipecat SmallWebRTC client sends:
     {"sdp": "...", "type": "offer", "pc_id": null, "restart_pc": false,
-     "requestData": {"bookId": "603", "language": "ar", "title": "...", "author": "..."}}
+     "requestData": {"bookId": "603", "language": "ar", "title": "...", "author": "...",
+                     "greeting": false}}
 `request_data` (snake_case) is accepted too. bookId is required for a new call.
+`greeting` is optional: only a JSON `false` turns the spoken greeting off (the
+listener speaks first); anything else, or leaving it out, keeps the greeting.
 """
 
 import asyncio
@@ -73,6 +76,12 @@ def _clean(value, limit: int = 300) -> str | None:
         return None
     value = " ".join(value.split())[:limit]
     return value or None
+
+
+def parse_greeting(data: dict) -> bool:
+    """Whether the bot greets first. Only a real boolean counts; anything else keeps the greeting."""
+    value = data.get("greeting")
+    return value if isinstance(value, bool) else True
 
 
 def _valid_book_id(book_id) -> str:
@@ -139,6 +148,7 @@ async def offer(request: Request, background_tasks: BackgroundTasks):
         title=info.title or _clean(data.get("title")),
         author=info.author or _clean(data.get("author")),
         language=language if language in _LANGUAGES else config.DEFAULT_LANGUAGE,
+        greeting=parse_greeting(data),
     )
 
     async def start_call(connection: SmallWebRTCConnection):

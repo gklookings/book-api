@@ -48,6 +48,8 @@ class CallSettings:
     title: str | None
     author: str | None
     language: str  # "ar" | "en" | "auto"
+    # False: no spoken greeting; the bot stays silent until the listener speaks.
+    greeting: bool = True
 
 
 def _stt(language: str) -> SpeechOnlyRealtimeSTTService:
@@ -77,7 +79,9 @@ def _llm(call: CallSettings) -> OpenAILLMService:
         api_key=config.OPENAI_API_KEY,
         settings=OpenAILLMService.Settings(
             model=config.LLM_MODEL,
-            system_instruction=prompts.system_instruction(call.title, call.author, call.book_id, call.language),
+            system_instruction=prompts.system_instruction(
+                call.title, call.author, call.book_id, call.language, greeting=call.greeting
+            ),
             temperature=0.3,
             max_tokens=config.LLM_MAX_TOKENS,
         ),
@@ -86,7 +90,7 @@ def _llm(call: CallSettings) -> OpenAILLMService:
 
 async def run_call(connection: SmallWebRTCConnection, call: CallSettings) -> None:
     log = logger.bind(session=call.session_id, book=call.book_id)
-    log.info(f"[alwaraq-voice] call started (language={call.language})")
+    log.info(f"[alwaraq-voice] call started (language={call.language}, greeting={call.greeting})")
 
     transport = SmallWebRTCTransport(
         webrtc_connection=connection,
@@ -145,8 +149,14 @@ async def run_call(connection: SmallWebRTCConnection, call: CallSettings) -> Non
                 "bookId": call.book_id,
                 "title": call.title,
                 "author": call.author,
+                "greeting": call.greeting,
             }
         )
+        if not call.greeting:
+            # The listener speaks first. VAD, STT and interruptions already run
+            # from the start of the pipeline, so the first question is heard
+            # and answered like any other turn.
+            return
         context.add_message(
             {"role": "developer", "content": prompts.greeting_instruction(call.title, call.author, call.book_id)}
         )
