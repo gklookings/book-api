@@ -62,18 +62,19 @@ All routes are under `/alwaraq-voice` (`ALWARAQ_VOICE_ROUTE_PREFIX`).
 ```json
 {
   "sdp": "...", "type": "offer", "pc_id": null, "restart_pc": false,
-  "requestData": { "bookId": "603", "language": "ar", "title": "…", "author": "…" }
+  "requestData": { "bookId": "603", "language": "ar", "title": "…", "author": "…", "greeting": true }
 }
 ```
 
 - `bookId` is required and is the same id `/chromadb/answer` takes as `document_id`.
 - `language` is `ar`, `en` or `auto` (default `ar`). It is the language the listener speaks, and the bot replies in it.
 - `title` and `author` are optional fallbacks for books with no title in `alwaraq_books`.
+- `greeting` is optional. Only a JSON `false` turns the spoken greeting off: the bot then says nothing until the listener has spoken, and answers the first question like any other (the mobile app uses this). Missing, `true` or any non-boolean such as `"false"` keeps the greeting (the web app does not send it).
 - The errors are `400` (no or invalid bookId, no sdp), `404` (book not available), `429` (too many calls) and `503` (no OpenAI key).
 
 Over the WebRTC data channel (RTVI protocol), the client receives Pipecat's standard events: `bot-ready`, `user-transcription` (interim and final), `bot-output` / `bot-transcription`, `user-started-speaking`, `bot-started-speaking`, `bot-stopped-speaking` and `metrics`. It also receives these server messages:
 
-- `{"type": "session", "sessionId", "bookId", "title", "author"}` once the client is ready.
+- `{"type": "session", "sessionId", "bookId", "title", "author", "greeting"}` once the client is ready. `greeting` is the value the call runs with.
 - `{"type": "book-search", "passages": 4, "ms": 210}` for each question.
 
 The client sends the client message `stop-speaking` to cut the bot off.
