@@ -28,7 +28,7 @@ import requests
 from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
 from langchain.schema import Document
-from langchain_huggingface import HuggingFaceEmbeddings
+from app.langchain import shared_models
 from langchain_postgres import PGVector
 from sqlalchemy import text
 
@@ -57,7 +57,7 @@ EXCLUDED_COUNTRIES = {"", "unknown"}
 ARABIC_RE = re.compile(r"[\u0600-\u06FF]")
 ESCAPED_QUOTE_RE = re.compile(r"\\+(['\"])")
 
-embeddings = HuggingFaceEmbeddings(model_name="intfloat/multilingual-e5-small")
+embeddings = shared_models.hf_embeddings("intfloat/multilingual-e5-small")  # one copy per process
 
 vector_store = PGVector(
     embeddings=embeddings,

@@ -3,7 +3,7 @@ from dotenv import load_dotenv
 
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain.chat_models import init_chat_model
-from langchain_huggingface import HuggingFaceEmbeddings
+from app.langchain import shared_models
 from langchain_postgres import PGVector
 from langchain.schema import Document
 from app.langchain.components.file_extractor import extract_text_from_file
@@ -28,7 +28,7 @@ _PG_DSN = f"postgresql://{user}:{password}@ai-books-instance-1.cncnbuvqyldu.eu-c
 
 llm = init_chat_model("gpt-4o", model_provider="openai")
 fast_llm = init_chat_model("gpt-4o", model_provider="openai")
-embeddings = HuggingFaceEmbeddings(model_name="intfloat/multilingual-e5-small")
+embeddings = shared_models.hf_embeddings("intfloat/multilingual-e5-small")  # one copy per process
 
 vector_store = PGVector(
     embeddings=embeddings,

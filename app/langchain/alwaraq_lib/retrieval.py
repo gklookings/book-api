@@ -63,10 +63,10 @@ def _get_model():
     if _model is None:
         with _model_lock:
             if _model is None:
-                from sentence_transformers import SentenceTransformer
+                from app.langchain import shared_models
 
-                print(f"[alwaraq] Loading embedding model {EMBEDDING_MODEL}")
-                _model = SentenceTransformer(EMBEDDING_MODEL)
+                # The same copy chroma_store and batuta_books use, not a third one.
+                _model = shared_models.sentence_model(EMBEDDING_MODEL)
     return _model
 
 

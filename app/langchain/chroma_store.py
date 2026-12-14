@@ -9,6 +9,7 @@ from langchain_community.document_loaders import (
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.prompts import ChatPromptTemplate
 import tempfile
+import threading
 from dotenv import load_dotenv
 from typing import Union
 import requests
@@ -16,12 +17,14 @@ from transformers import AutoTokenizer
 from psycopg2 import extras
 import psycopg2
 import numpy as np
-from sentence_transformers import SentenceTransformer
 import ast
 from langchain.chains.combine_documents import create_stuff_documents_chain
 from langchain.schema import Document
 from langchain.chat_models import init_chat_model
 from dotenv import load_dotenv
+
+from app.langchain import shared_models
+
 load_dotenv()
 
 llm = init_chat_model("gpt-4o-mini", model_provider="openai")
@@ -32,22 +35,39 @@ password = os.getenv("POSTGRES_PASSWORD")
 
 
 embedding_model = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
-sentence_transformer_ef = SentenceTransformer(embedding_model)
+# One copy per process, shared with batuta_books, Ask Alwaraq and Alwaraq Voice.
+sentence_transformer_ef = shared_models.sentence_model(embedding_model)
+
+# Download limits for `file` given as a URL: seconds to connect, seconds between bytes.
+DOWNLOAD_TIMEOUT = (10, 120)
+
+_tokenizers = {}
+_tokenizers_lock = threading.Lock()
+
+
+def _get_tokenizer(model_name):
+    # Loaded once: loading it for every piece of a file is what made uploads take minutes.
+    tokenizer = _tokenizers.get(model_name)
+    if tokenizer is None:
+        with _tokenizers_lock:
+            tokenizer = _tokenizers.get(model_name)
+            if tokenizer is None:
+                tokenizer = AutoTokenizer.from_pretrained(model_name)
+                _tokenizers[model_name] = tokenizer
+    return tokenizer
 
 
 # Function to split text into chunks using Hugging Face tokenizer
 def split_text_into_chunks(
     text, model_name=embedding_model, max_tokens=512, overlap=50
 ):
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    tokenizer = _get_tokenizer(model_name)
     tokens = tokenizer.encode(text, add_special_tokens=False)
-    print(f"Tokenized text into {len(tokens)} tokens")
     chunks = []
     for i in range(0, len(tokens), max_tokens - overlap):
         chunk = tokens[i : i + max_tokens]
         decoded_chunk = tokenizer.decode(chunk, skip_special_tokens=True)
         chunks.append(decoded_chunk)
-        print(f"Decoded chunk: {decoded_chunk}, chunk length: {len(chunk)}")
         if i + max_tokens >= len(tokens):
             break
     return chunks
@@ -57,10 +77,26 @@ chunk_size = 1000
 chunk_overlap = 100
 
 
+_LOADERS = {
+    ".docx": Docx2txtLoader,
+    ".pdf": PyPDFLoader,
+    ".txt": TextLoader,
+    ".xlsx": UnstructuredExcelLoader,
+}
+
+
+def _load_documents(temp_file_path, file_extension):
+    loader_class = _LOADERS.get(file_extension.lower())
+    if loader_class is None:
+        raise HTTPException(status_code=400, detail="Unsupported file type")
+    return loader_class(file_path=temp_file_path).load()
+
+
 def extract_text_from_file(file: Union[UploadFile, str]):
+    temp_file_path = None
     try:
         if isinstance(file, str):
-            response = requests.get(file)
+            response = requests.get(file, timeout=DOWNLOAD_TIMEOUT)
             if response.status_code != 200:
                 raise HTTPException(
                     status_code=400, detail="Failed to download file from URL"
@@ -71,23 +107,11 @@ def extract_text_from_file(file: Union[UploadFile, str]):
 
             print(f"Extracting text from the file located at: {temp_file_path}")
             _, file_extension = os.path.splitext(file)
-            loader = None
-            if file_extension.lower() == ".docx":
-                loader = Docx2txtLoader(file_path=temp_file_path)
-            elif file_extension.lower() == ".pdf":
-                loader = PyPDFLoader(file_path=temp_file_path)
-            elif file_extension.lower() == ".txt":
-                loader = TextLoader(file_path=temp_file_path)
-            elif file_extension.lower() == ".xlsx":
-                loader = UnstructuredExcelLoader(file_path=temp_file_path)
-            if loader:
-                documents = loader.load()
-            else:
-                raise HTTPException(status_code=400, detail="Unsupported file type")
+            documents = _load_documents(temp_file_path, file_extension)
 
         else:
             _, file_extension = os.path.splitext(file.filename)
-            if file_extension.lower() not in [".docx", ".pdf", ".txt", ".xlsx"]:
+            if file_extension.lower() not in _LOADERS:
                 raise HTTPException(status_code=400, detail="Unsupported file type")
             with tempfile.NamedTemporaryFile(
                 delete=False, suffix=file_extension
@@ -96,19 +120,7 @@ def extract_text_from_file(file: Union[UploadFile, str]):
                 temp_file_path = temp_file.name
 
             print(f"Extracting text from the file located at: {temp_file_path}")
-            loader = None
-            if file_extension.lower() == ".docx":
-                loader = Docx2txtLoader(file_path=temp_file_path)
-            elif file_extension.lower() == ".pdf":
-                loader = PyPDFLoader(file_path=temp_file_path)
-            elif file_extension.lower() == ".txt":
-                loader = TextLoader(file_path=temp_file_path)
-            elif file_extension.lower() == ".xlsx":
-                loader = UnstructuredExcelLoader(file_path=temp_file_path)
-            if loader:
-                documents = loader.load()
-            else:
-                raise HTTPException(status_code=400, detail="Unsupported file type")
+            documents = _load_documents(temp_file_path, file_extension)
 
         print(f"Text extracted from the file: {len(documents)} documents")
 
@@ -124,6 +136,13 @@ def extract_text_from_file(file: Union[UploadFile, str]):
     except Exception as e:
         print(f"Failed to extract text from the file: {e}")
         return None
+    finally:
+        # The loaders have read the whole file by now; never leave it on disk.
+        if temp_file_path:
+            try:
+                os.remove(temp_file_path)
+            except OSError:
+                pass
 
 
 def store_document(document_id: str, file, text: str):
@@ -185,16 +204,8 @@ def store_document(document_id: str, file, text: str):
             password=password,
             connect_timeout=600,
         )
-        cur = conn.cursor()
-
         print("Connected to the database")
 
-        # If data exists for this bookId, delete it
-        cur.execute("DELETE FROM books WHERE bookid = %s", (document_id,))
-        conn.commit()
-        print("Old data removed if it existed.")
-
-        # Insert new data
         query = """
             INSERT INTO books (bookid, text_content, embedding_vector)
             VALUES %s
@@ -204,12 +215,18 @@ def store_document(document_id: str, file, text: str):
             for i in range(len(texts))
         ]
 
+        # Old chunks out and new chunks in as ONE transaction: until the commit,
+        # readers keep seeing the old book, and if anything fails it stays as it was.
         try:
-            extras.execute_values(cur, query, values, page_size=batch_size)
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM books WHERE bookid = %s", (document_id,))
+                extras.execute_values(cur, query, values, page_size=batch_size)
             conn.commit()
-            print("Data inserted successfully")
+            print("Old data replaced and new data inserted successfully")
+        except Exception:
+            conn.rollback()
+            raise
         finally:
-            cur.close()
             conn.close()
 
         return {"document_id": document_id, "status": "success"}, 200

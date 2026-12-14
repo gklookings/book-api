@@ -5,10 +5,10 @@ from dotenv import load_dotenv
 from psycopg2 import extras
 import psycopg2
 import numpy as np
-from sentence_transformers import SentenceTransformer
 import ast
 from langchain.chains.combine_documents import create_stuff_documents_chain
 from langchain.schema import Document
+from app.langchain import shared_models
 from app.langchain.chroma_store import split_text_into_chunks, extract_text_from_file
 
 llm = ChatOpenAI(model="gpt-4o", temperature=0.0)
@@ -20,7 +20,7 @@ password = os.getenv("POSTGRES_PASSWORD")
 load_dotenv()
 
 embedding_model = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
-sentence_transformer_ef = SentenceTransformer(embedding_model)
+sentence_transformer_ef = shared_models.sentence_model(embedding_model)  # one copy per process
 
 def store_batuta_documents(trip_id: str, files, text: str):
     try:

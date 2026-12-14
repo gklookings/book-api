@@ -14,7 +14,7 @@ from langchain.chat_models import init_chat_model
 from langchain.docstore.document import Document
 from langchain.prompts import ChatPromptTemplate
 from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
+from app.langchain import shared_models
 from langchain_postgres import PGVector
 
 from app.langchain.components import awards_parser
@@ -53,7 +53,7 @@ def get_llm():
 
 @lru_cache(maxsize=1)
 def get_embeddings():
-    return HuggingFaceEmbeddings(model_name="intfloat/multilingual-e5-small")
+    return shared_models.hf_embeddings("intfloat/multilingual-e5-small")  # one copy per process
 
 
 @lru_cache(maxsize=1)

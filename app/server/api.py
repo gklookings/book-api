@@ -4,6 +4,7 @@ load_dotenv()
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, Form, Header, BackgroundTasks
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
+from starlette.concurrency import run_in_threadpool
 import asyncio
 from pydantic import BaseModel
 from app.server.auth import (
@@ -108,6 +109,10 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
 
+# Uploads run one at a time, as before. The wait is async, so it holds up no other request.
+_chromadb_upload_lock = asyncio.Lock()
+
+
 @app.post("/chromadb/upload")
 async def create_store(
     document_id: str = Form(...),
@@ -120,7 +125,10 @@ async def create_store(
                 status_code=400, detail="Either 'file' or 'text' parameter is required"
             )
 
-        data, status_code = store_document(document_id, file, text)
+        # The work (download, reading, tokenizing, embedding, DB) blocks, so it runs
+        # in a worker thread: chat, voice and every other request keep being served.
+        async with _chromadb_upload_lock:
+            data, status_code = await run_in_threadpool(store_document, document_id, file, text)
 
         # Return the success response if everything goes well
         if status_code == 200:
