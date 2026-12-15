@@ -415,7 +415,8 @@ def _strip_edges(lines: list[str], head: re.Pattern, foot: re.Pattern) -> None:
 
 
 def clean_pages(pages: list[str], paginated: bool) -> list[str]:
-    """§5.2 clean-up: running headers/footers (paginated, >= 5 pages), line-end hyphens, whitespace."""
+    """§5.2 clean-up: running headers/footers (paginated, >= 5 pages), line-end hyphens, whitespace,
+    split first letters."""
     pages = [p or "" for p in pages]
     # Headers go first, so a footer under a hyphenated last line is not glued to it.
     if paginated and len(pages) >= 5:
@@ -424,7 +425,27 @@ def clean_pages(pages: list[str], paginated: bool) -> list[str]:
     for text in pages:
         text = _HYPHEN_BREAK.sub(_join_hyphen, text)
         out.append(_collapse(_strip_controls(text)))
-    return out
+    return _join_split_capitals(out)
+
+
+# A large first letter read as a word of its own: "M any years ago", "T here was once" (pypdf 6
+# on 91966-2.pdf, at the start of each story). Not A or I: "A new" and "I am" are real words.
+_SPLIT_CAPITAL = re.compile(r"(?<![\w’'\-])([B-HJ-Z]) ([a-z]+)\b")
+_LATIN_WORD = re.compile(r"[A-Za-z]+")
+
+
+def _join_split_capitals(pages: list[str]) -> list[str]:
+    """Join a lone capital to the word part after it, only when the joined word occurs
+    elsewhere in the same file ("Many" for "M any"), so real one-letter words stay."""
+    if not any(_SPLIT_CAPITAL.search(p) for p in pages):
+        return pages
+    vocab = {w.lower() for p in pages for w in _LATIN_WORD.findall(p)}
+
+    def join(m: re.Match) -> str:
+        word = m.group(1) + m.group(2)
+        return word if word.lower() in vocab else m.group(0)
+
+    return [_SPLIT_CAPITAL.sub(join, p) for p in pages]
 
 
 def _sha256_and_size(path: str) -> tuple[str, int]:

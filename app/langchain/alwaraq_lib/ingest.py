@@ -239,7 +239,7 @@ def prepare(job_id: str, document_id: str, files: list[dict], dry_run: bool = Fa
         "text_source": f"json_bookallpages ({w.via}, {w.seconds:.1f} s)" if w.has_text else "none: pages come from the files",
         "sources": [_alwaraq_report(w, merged)] + [_source_report(s, alignments.get(s.name), merged) for s in sources],
         "page_choice": _count_choices(merged.choice),
-        "pdf_words_left_out": sum(a.words_left_out for a in alignments.values()),
+        "pdf_words_left_out": _words_left_out(alignments.values()),
         "gap_filled_pages": merged.gap_filled_pages[:50],
         "duplicate_pages": merged.duplicate_pages[:20],
         "warnings": warnings,
@@ -254,6 +254,12 @@ def prepare(job_id: str, document_id: str, files: list[dict], dry_run: bool = Fa
         "checks": _check_queries(merged.pages),
         "report": report,
     }
+
+
+def _words_left_out(alignments) -> int:
+    """Words of the PDFs and files that were used but match no Alwaraq page. A rejected file is
+    left out whole; its own entry in the report's "sources" says so, so it is not counted here."""
+    return sum(a.words_left_out for a in alignments if a.used)
 
 
 def _count_choices(choice: dict[int, str]) -> dict[str, int]:

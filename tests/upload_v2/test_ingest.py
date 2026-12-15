@@ -136,6 +136,13 @@ class VectorsTest(unittest.TestCase):
         self.assertEqual(torch.get_num_threads(), before)
 
 
+class ReportTest(unittest.TestCase):
+    def test_words_left_out_counts_used_files_only(self):
+        used = mock.MagicMock(used=True, words_left_out=5)
+        rejected = mock.MagicMock(used=False, words_left_out=371366)  # 91966's other translation
+        self.assertEqual(ingest._words_left_out([used, rejected]), 5)
+
+
 class RunJobTest(unittest.TestCase):
     def test_in_process_runs_prepare_then_finish(self):
         job = {"job_id": "j", "document_id": "1", "files": [], "dry_run": True}

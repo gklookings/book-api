@@ -311,6 +311,21 @@ class TestCleanPages(unittest.TestCase):
         pages[5] = "1914 was the year\nof the war"
         self.assertEqual(s.clean_pages(pages, True)[5], "1914 was the year of the war")
 
+    def test_split_first_letters_joined_when_the_word_exists(self):
+        # pypdf 6 on 91966-2.pdf: "M any years ago", "T here was once a poor Prince".
+        pages = ["THE EMPEROR’S NEW CLOTHES M any years ago, there was an Emperor",
+                 "THE SWINEHERD T here was once a poor Prince. There were many.",
+                 "S uddenly it stopped, quite suddenly."]
+        out = s.clean_pages(pages, False)
+        self.assertEqual(out, ["THE EMPEROR’S NEW CLOTHES Many years ago, there was an Emperor",
+                               "THE SWINEHERD There was once a poor Prince. There were many.",
+                               "Suddenly it stopped, quite suddenly."])
+
+    def test_real_one_letter_words_kept(self):
+        pages = ["B is for bear, and C was the cat.", "A new day. I am here. O ye of little faith.",
+                 "Vitamin D and the K value of x."]
+        self.assertEqual(s.clean_pages(pages, False), pages)
+
     def test_phrase_never_on_its_own_line_is_kept(self):
         # Many pages starting with the same words is not enough: it must also stand alone somewhere.
         fruit = ["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel", "iris", "juniper"]
