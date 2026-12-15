@@ -327,20 +327,91 @@ def _header_key(line: str) -> str:
     return _collapse(_strip_controls(key))
 
 
+# A control character standing next to a space or line break, e.g. the page-number glyph in
+# "Andersen's Fairy Tales \x18only be pleased": older pypdf (4.x, the server's) puts no line
+# break after a running header, only this glyph, so the header shares a line with the text.
+_CTRL = r"\x00-\x08\x0b\x0c\x0e-\x1b\x7f"  # control characters that are not whitespace
+_CONTROL_BREAK = re.compile(rf"[ \t\r\n]*[{_CTRL}]+[ \t\r\n]*")
+
+
+def _control_as_line_break(text: str) -> str:
+    """A control character beside whitespace ends a line (one inside a word is left alone)."""
+    return _CONTROL_BREAK.sub(lambda m: "\n" if m.group() != m.group().strip(" \t\r\n") else m.group(), text)
+
+
 def _remove_running_lines(pages: list[str]) -> list[str]:
     counts: dict[str, int] = {}
-    split = [p.splitlines() for p in pages]
+    split = [_control_as_line_break(p).splitlines() for p in pages]
     for lines in split:
         for key in {_header_key(ln) for ln in lines if len(ln.split()) <= 8}:
             counts[key] = counts.get(key, 0) + 1
     limit = 0.3 * len(pages)
-    running = {k for k, c in counts.items() if c > limit}
+
+    # A header that older pypdf runs into the page's first line ("Andersen's Fairy Tales 10'Ah, if
+    # it were ..."): a phrase of 2+ words that stands as a line of its own on at least 3 pages and
+    # starts the first line (or ends the last line) of enough other pages to make it a running line.
+    candidates = [k for k, c in counts.items() if c >= 3 and len(k.split()) >= 2]
+    glued: dict[str, re.Pattern] = {}
+    for key in candidates:
+        words = [re.escape(w) for w in key.split()]
+        body = r"\s+".join(words)
+        head = re.compile(r"^\s*" + body + rf"[\s\d{_CTRL}]*", re.IGNORECASE)
+        foot = re.compile(rf"[\s\d{_CTRL}]*" + body + r"\s*$", re.IGNORECASE)
+        edge = sum(1 for lines in split if _edge_match(lines, head, foot))
+        if counts[key] + edge > limit:
+            glued[key] = (head, foot)
+    running = {k for k, c in counts.items() if c > limit} | set(glued)
     if not running:
         return pages
-    return [
-        "\n".join(ln for ln in lines if not (len(ln.split()) <= 8 and _header_key(ln) in running))
-        for lines in split
-    ]
+
+    out = []
+    for lines in split:
+        kept = [ln for ln in lines if not (len(ln.split()) <= 8 and _header_key(ln) in running)]
+        for head, foot in glued.values():
+            _strip_edges(kept, head, foot)
+        out.append(kept)
+    _strip_leading_page_numbers(out, limit)
+    return ["\n".join(kept) for kept in out]
+
+
+# 1-4 digits, some of them possibly drawn as glyphs ("\x181II." is page 21 then "II.").
+_LEADING_NUMBER = re.compile(rf"^\s*[{_CTRL}]*(?:\d[{_CTRL}]*){{1,4}}(?!\d)[ \t]*")
+
+
+def _strip_leading_page_numbers(pages: list[list[str]], limit: float) -> None:
+    """Page-number remnants at the top of a page ("11care of the pigs", "1 THE SHOES ...", older pypdf).
+    Only when more than `limit` pages start with a number: real text rarely does that."""
+    firsts = [_edge_lines(lines)[0] for lines in pages]
+    starting = [i for i, f in enumerate(firsts) if f is not None and _LEADING_NUMBER.match(pages[i][f])]
+    if len(starting) <= limit:
+        return
+    for i in starting:
+        f = firsts[i]
+        pages[i][f] = _LEADING_NUMBER.sub("", pages[i][f], count=1)
+
+
+def _edge_lines(lines: list[str]) -> tuple[int | None, int | None]:
+    filled = [i for i, ln in enumerate(lines) if ln.strip()]
+    return (filled[0], filled[-1]) if filled else (None, None)
+
+
+def _edge_match(lines: list[str], head: re.Pattern, foot: re.Pattern) -> bool:
+    first, last = _edge_lines(lines)
+    if first is None:
+        return False
+    return bool(head.match(lines[first]) and head.sub("", lines[first]).strip()) or \
+        bool(foot.search(lines[last]) and foot.sub("", lines[last]).strip())
+
+
+def _strip_edges(lines: list[str], head: re.Pattern, foot: re.Pattern) -> None:
+    """Remove a glued running header from the first line and a glued footer from the last (in place)."""
+    first, last = _edge_lines(lines)
+    if first is None:
+        return
+    lines[first] = head.sub("", lines[first], count=1)
+    first, last = _edge_lines(lines)
+    if last is not None:
+        lines[last] = foot.sub("", lines[last], count=1)
 
 
 def clean_pages(pages: list[str], paginated: bool) -> list[str]:

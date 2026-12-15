@@ -269,6 +269,55 @@ class TestCleanPages(unittest.TestCase):
         self.assertEqual(out[0], "Body text about alpha is here.")
         self.assertEqual(out[3], "A line with the word continued.")
 
+    def test_header_followed_by_a_glyph_instead_of_a_line_break(self):
+        # pypdf 4.2 (the server's) gives "Andersen’s Fairy Tales \x18only be pleased …" for 91966-2.pdf:
+        # no line break after the running header, only a page-number glyph.
+        words = "alpha bravo charlie delta echo foxtrot golf hotel".split()
+        pages = [f"Andersen’s Fairy Tales \x18{w} text goes on here \n{w} ends" for w in words]
+        pages[2] = "plain page without the header \x18\ncharlie ends"
+        pages[4] = "word\x18joined stays one line \necho ends"
+        out = s.clean_pages(pages, True)
+        self.assertEqual(out[0], "alpha text goes on here alpha ends")
+        self.assertEqual(out[2], "plain page without the header charlie ends")
+        self.assertEqual(out[4], "word joined stays one line echo ends")
+
+    def test_header_with_page_number_glued_to_the_text(self):
+        # pypdf 4.2 on 91966-2.pdf: most pages read "Andersen’s Fairy Tales 10‘Ah, if it were …".
+        fruit = ["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel", "iris", "juniper"]
+        pages = [f"Andersen’s Fairy Tales\nbody of the story about {f}" for f in fruit[:3]]
+        pages += [f"Andersen’s Fairy Tales {n}‘Ah, a page about {f}\nmore {f}" for n, f in zip(range(10, 17), fruit[3:])]
+        pages += [f"Another page about {f} starts here\nend of {f}" for f in fruit]
+        out = s.clean_pages(pages, True)
+        self.assertEqual(out[0], "body of the story about apple")
+        self.assertEqual(out[3], "‘Ah, a page about damson more damson")
+        self.assertEqual(out[12], "Another page about cherry starts here end of cherry")
+
+    def test_page_number_remnants_at_the_top_of_pages_removed(self):
+        # pypdf 4.2 on 91966-2.pdf: "\x181II. What Happened" (page 21, the 2 drawn as a glyph),
+        # "11care of the pigs", "Andersen’s Fairy Tales 1\x180Seventh Story".
+        fruit = ["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel", "iris", "juniper"]
+        pages = [f"Andersen’s Fairy Tales\nstory about {f}" for f in fruit[:3]]
+        pages += ["\x181II. What Happened to\nthe Councillor", "11care of the pigs\nfor him",
+                  "Andersen’s Fairy Tales 1\x180Seventh Story. What Took\nplace", "7 dwarfs\nlived"]
+        pages += [f"A page about {f}\nends here {f}" for f in fruit[3:5]]  # 4 of 9 pages start with a number
+        out = s.clean_pages(pages, True)
+        self.assertEqual(out[3:7], ["II. What Happened to the Councillor", "care of the pigs for him",
+                                    "Seventh Story. What Took place", "dwarfs lived"])
+        self.assertEqual(out[7], "A page about damson ends here damson")
+
+    def test_a_few_pages_starting_with_a_number_are_kept(self):
+        fruit = ["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel", "iris", "juniper"]
+        pages = [f"Andersen’s Fairy Tales\nstory about {f}" for f in fruit]
+        pages[5] = "1914 was the year\nof the war"
+        self.assertEqual(s.clean_pages(pages, True)[5], "1914 was the year of the war")
+
+    def test_phrase_never_on_its_own_line_is_kept(self):
+        # Many pages starting with the same words is not enough: it must also stand alone somewhere.
+        fruit = ["apple", "banana", "cherry", "damson", "elder", "fig", "grape", "hazel", "iris", "juniper"]
+        pages = [f"Said the Prophet, peace be upon him: a long saying about {f}\nnext {f}" for f in fruit]
+        out = s.clean_pages(pages, True)
+        self.assertEqual(out[0], "Said the Prophet, peace be upon him: a long saying about apple next apple")
+
     def test_long_or_rare_lines_kept(self):
         long_line = "one two three four five six seven eight nine"
         pages = [f"{long_line}\nunique {i}" for i in range(6)]
