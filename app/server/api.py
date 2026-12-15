@@ -78,6 +78,44 @@ app.include_router(alwaraq_router)
 if alwaraq_voice_router is not None:
     app.include_router(alwaraq_voice_router)
 
+from app.server.upload_v2_routes import router as upload_v2_router
+from app.langchain.alwaraq_lib import upload_jobs as _upload_jobs
+
+app.include_router(upload_v2_router)
+
+
+@app.on_event("startup")
+def _start_upload_v2_jobs():
+    """v2 upload jobs: table, restart handling and the runner, in the background so start-up is not delayed."""
+    import threading
+
+    def prepare():
+        for step in (_upload_jobs.ensure_table, _upload_jobs.mark_interrupted):
+            try:
+                step()
+            except Exception as e:
+                print(f"[upload-v2] {step.__name__} failed (the runner retries it): {e}")
+        try:
+            _upload_jobs.start_runner()
+        except Exception as e:
+            print(f"[upload-v2] could not start the upload runner: {e}")
+
+    threading.Thread(target=prepare, name="upload-v2-startup", daemon=True).start()
+
+
+@app.on_event("shutdown")
+def _stop_upload_v2_jobs():
+    try:
+        _upload_jobs.stop_runner()
+    except Exception as e:
+        print(f"[upload-v2] could not stop the upload runner: {e}")
+    try:
+        from app.langchain.alwaraq_lib import ingest
+
+        ingest.shutdown()  # the upload worker process
+    except Exception as e:
+        print(f"[upload-v2] could not stop the upload worker: {e}")
+
 origins = [
     "*",
 ]

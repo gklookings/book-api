@@ -311,7 +311,10 @@ class BookLanguageTest(unittest.TestCase):
 
 
 class ReadOnlyBooksTableTest(unittest.TestCase):
-    """The new module must never write to the shared `books` table."""
+    """Ask Alwaraq must never write to the shared `books` table. The one exception is the
+    v2 book upload (alwaraq_lib/ingest.py, chromadbUploadPlan.md), whose job is to write a book."""
+
+    WRITERS = {"ingest.py"}
 
     def test_no_writes_to_books(self):
         import pathlib
@@ -319,7 +322,7 @@ class ReadOnlyBooksTableTest(unittest.TestCase):
 
         root = pathlib.Path(__file__).resolve().parents[2]
         files = [root / "app/langchain/alwaraq.py", root / "app/server/alwaraq_routes.py"]
-        files += list((root / "app/langchain/alwaraq_lib").glob("*.py"))
+        files += [f for f in (root / "app/langchain/alwaraq_lib").glob("*.py") if f.name not in self.WRITERS]
         files += list((root / "migrations").glob("*_alwaraq_*.sql"))
         files += list((root / "migrations").glob("*_query_log_*.sql"))
         pattern = re.compile(
