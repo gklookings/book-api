@@ -37,7 +37,7 @@ pandas==2.2.2
 pillow>=11.1.0,<14
 pyasn1==0.6.0
 pydantic>=2.10.6,<3
-pypdf==4.2.0
+pypdf==6.10.2
 python-dateutil==2.9.0.post0
 python-jose==3.3.0
 python-multipart==0.0.9
