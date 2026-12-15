@@ -1,6 +1,7 @@
 """v2 pipeline decisions in ingest.py (chromadbUploadPlan.md §5.7–5.9). No network, no model, no DB."""
 
 import datetime
+import os
 import unittest
 from unittest import mock
 
@@ -141,6 +142,83 @@ class ReportTest(unittest.TestCase):
         used = mock.MagicMock(used=True, words_left_out=5)
         rejected = mock.MagicMock(used=False, words_left_out=371366)  # 91966's other translation
         self.assertEqual(ingest._words_left_out([used, rejected]), 5)
+
+
+class _FakeFuture:
+    def __init__(self, outcome):
+        self.outcome = outcome
+
+    def result(self):
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+class _FakePool:
+    def __init__(self, outcome):
+        self.outcome, self.closed = outcome, False
+
+    def submit(self, fn, *args):
+        return _FakeFuture(self.outcome)
+
+    def shutdown(self, **kwargs):
+        self.closed = True
+
+
+class WorkerTest(unittest.TestCase):
+    """Each job runs in a fresh worker process (a pool kept between jobs broke on Python 3.11)."""
+
+    def _run(self, outcomes, quick_s=30):
+        from concurrent.futures.process import BrokenProcessPool
+
+        pools = [_FakePool(BrokenProcessPool("gone") if o == "broken" else o) for o in outcomes]
+        made, created = iter(pools), []
+
+        def new_pool():
+            created.append(next(made))
+            return created[-1]
+
+        with mock.patch.object(ingest, "_new_pool", side_effect=new_pool), \
+                mock.patch.object(ingest, "QUICK_FAILURE_S", quick_s):
+            try:
+                return ingest._prepare_in_worker(("j", "1", [], False)), created
+            finally:
+                self.assertTrue(created and all(p.closed for p in created))  # every worker is closed
+                self.assertIsNone(ingest._pool)
+
+    def test_a_fresh_worker_per_job_closed_afterwards(self):
+        first, pools1 = self._run([{"n": 1}])
+        second, pools2 = self._run([{"n": 2}])
+        self.assertEqual((first, second), ({"n": 1}, {"n": 2}))
+        self.assertIsNot(pools1[0], pools2[0])
+
+    def test_worker_breaking_at_once_is_retried(self):
+        result, pools = self._run(["broken", {"ok": True}])
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(len(pools), 2)
+
+    def test_worker_breaking_twice_fails_the_job(self):
+        with self.assertRaisesRegex(IngestError, "worker stopped unexpectedly"):
+            self._run(["broken", "broken"])
+
+    def test_late_break_is_not_retried(self):
+        # e.g. out of memory halfway through a huge book: retrying would only double the wait
+        with self.assertRaisesRegex(IngestError, "worker stopped unexpectedly"):
+            self._run(["broken", {"ok": True}], quick_s=0)
+
+
+def _worker_pid(*args):
+    """Runs in the real worker process (WorkerProcessTest)."""
+    return {"pid": os.getpid(), "args": list(args)}
+
+
+class WorkerProcessTest(unittest.TestCase):
+    def test_two_jobs_in_a_row_each_get_a_fresh_process(self):
+        first = ingest._prepare_in_worker(("j1", "1", [], True), fn=_worker_pid)
+        second = ingest._prepare_in_worker(("j2", "1", [], True), fn=_worker_pid)
+        self.assertEqual(first["args"], ["j1", "1", [], True])
+        self.assertNotIn(first["pid"], (os.getpid(), second["pid"]))
+        self.assertIsNone(ingest._pool)
 
 
 class RunJobTest(unittest.TestCase):

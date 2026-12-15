@@ -15,6 +15,7 @@ No OpenAI call anywhere.
 import concurrent.futures
 import contextlib
 import hashlib
+import logging
 import multiprocessing
 import os
 import threading
@@ -28,9 +29,13 @@ from app.langchain.alwaraq_lib.ingest_types import (
     IngestError,
 )
 
+log = logging.getLogger(__name__)
+
 EMBED_BATCH = int(os.getenv("ALWARAQ_UPLOAD_EMBED_BATCH", "16"))
 EMBED_PAUSE_S = float(os.getenv("ALWARAQ_UPLOAD_EMBED_PAUSE_S", "0.02"))  # lets waiting chat requests in
 EMBED_TORCH_THREADS = int(os.getenv("ALWARAQ_UPLOAD_EMBED_THREADS", "1"))  # §6.2: leave a core for chat
+QUICK_FAILURE_S = 30  # a worker that breaks this soon after starting is retried once
+
 INSERT_BATCH = 500
 REUSE_FETCH_BATCH = 500
 SELF_CHECK_PAGES = 10
@@ -88,24 +93,49 @@ def _child_init() -> None:
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 
-def _get_pool():
-    global _pool
-    with _pool_lock:
-        if _pool is None:
-            kwargs = {"max_workers": 1, "mp_context": multiprocessing.get_context("spawn"), "initializer": _child_init}
-            try:  # a fresh process per job hands its memory back afterwards (Python 3.11+)
-                _pool = concurrent.futures.ProcessPoolExecutor(max_tasks_per_child=1, **kwargs)
-            except TypeError:
-                _pool = concurrent.futures.ProcessPoolExecutor(**kwargs)
-        return _pool
+def _new_pool() -> concurrent.futures.ProcessPoolExecutor:
+    return concurrent.futures.ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn"), initializer=_child_init)
 
 
 def _reset_pool() -> None:
+    """Close the running job's worker pool, if any (server shutdown)."""
     global _pool
     with _pool_lock:
         if _pool is not None:
             _pool.shutdown(wait=False, cancel_futures=True)
         _pool = None
+
+
+def _prepare_in_worker(args: tuple, fn=None) -> dict:
+    """Steps 1-6 in a fresh worker process of their own, closed when they end.
+
+    Each job gets a new process, so its memory goes back to the server and no idle worker
+    waits between jobs. (A pool kept between jobs with max_tasks_per_child=1 broke on the
+    server, Python 3.11: the job after an idle gap failed at once with BrokenProcessPool.)
+    A worker that breaks in its first seconds is retried once; a later break (e.g. out of
+    memory on a huge book) is not, so the wait is not doubled.
+    """
+    global _pool
+    for attempt in (1, 2):
+        pool = _new_pool()
+        with _pool_lock:
+            _pool = pool
+        started = time.monotonic()
+        try:
+            return pool.submit(fn or prepare, *args).result()
+        except BrokenProcessPool:
+            quick = time.monotonic() - started < QUICK_FAILURE_S
+            log.warning("upload worker stopped (job %s, attempt %d, after %.0f s)",
+                        args[0], attempt, time.monotonic() - started)
+            if attempt == 2 or not quick:
+                raise IngestError("The upload worker stopped unexpectedly (possibly out of memory); try again")
+        finally:
+            with _pool_lock:
+                if _pool is pool:
+                    _pool = None
+            pool.shutdown(wait=False, cancel_futures=True)
+    raise AssertionError("unreachable")
 
 
 def shutdown() -> None:
@@ -539,9 +569,5 @@ def run_job(job: dict, in_process: bool = False) -> None:
     if in_process:
         prepared = prepare(*args)
     else:
-        try:
-            prepared = _get_pool().submit(prepare, *args).result()
-        except BrokenProcessPool:
-            _reset_pool()
-            raise IngestError("The upload worker stopped unexpectedly (possibly out of memory); try again")
+        prepared = _prepare_in_worker(args)
     finish(job, prepared, started)
