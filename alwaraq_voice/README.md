@@ -88,17 +88,17 @@ Each chunk in `books` is 512 tokens long, but the embedding model reads only the
 The search therefore combines, in one database round trip:
 
 - **Windows** (`alwaraq_chunk_windows`, [migrations/012](../migrations/012_alwaraq_chunk_windows.sql)): overlapping 120-token windows of every chunk (every 60 tokens, about 8 per chunk), embedded with the same model. A chunk scores by its best window. When a chunk is longer than `ALWARAQ_VOICE_PASSAGE_MAX_CHARS`, the passage is cut around that window.
-- **Keywords** (`alwaraq_chunk_text`, the chat's keyword index): the question's content words, without question words, «ال» or attached pronouns. A three-letter stem also matches its plurals (قبر → قبور، مقابر), [voice_core/arabic_terms.py](../voice_core/arabic_terms.py). A term is weighted by how rare it is in the book.
+- **Keywords** (`alwaraq_chunk_text`, the chat's keyword index): the question's content words, without question words, «ال» or attached pronouns. A three-letter stem also matches its plurals (قبر → قبور، مقابر), and up to three pairs of adjacent words are searched as phrases, which is what singles out a name such as «وادي موسى» in a book where each word is common ([voice_core/arabic_terms.py](../voice_core/arabic_terms.py)). A term is weighted by how rare it is in the book. Keyword matching reads every chunk of the book, so books with more than `ALWARAQ_VOICE_KEYWORD_MAX_CHUNKS` (5,000) chunks skip it: on the 15,000–30,000-chunk dictionaries it added 0.6–2.3 s per question.
 
-The two lists are merged by weighted reciprocal rank. A book with no windows yet is searched with its chunk vectors and keywords, so nothing changes for it. The chunk vectors are left out when windows exist (`ALWARAQ_VOICE_CHUNK_VECTOR_WEIGHT=0`). On 2226, giving them weight 0.5 moved the proverb questions down to ranks 3–18, and weight 1.0 dropped the score from 18 to 12 of 22 questions in the top 4.
+The two lists are merged by weighted reciprocal rank. A book with no windows yet is searched with its chunk vectors and keywords. The chunk vectors are left out when windows exist (`ALWARAQ_VOICE_CHUNK_VECTOR_WEIGHT=0`). On 2226, giving them weight 0.5 moved the proverb questions down to ranks 3–18, and weight 1.0 dropped the score from 18 to 12 of 22 questions in the top 4.
 
-Build a book's windows (local model, no OpenAI calls; about 40 s for 2226 on a laptop):
+Build a book's windows (local model, no OpenAI calls). Chunks that already have windows are skipped, so a stopped run can simply be started again; `--force` re-embeds everything:
 
 ```bash
-venv/bin/python -m scripts.alwaraq_build_windows 2226 [more ids] [--dry-run]
+venv/bin/python -m scripts.alwaraq_build_windows 2226 [more ids] [--dry-run] [--force]
 ```
 
-A book re-uploaded after that is searched as before until its windows are rebuilt: windows of chunks that no longer exist are ignored.
+A v2 re-upload rebuilds the windows of a book that had them (`ALWARAQ_UPLOAD_WINDOWS`: `existing` by default, `all` to build them for every upload, `off`). Chunks whose text did not change get their old windows copied instead of embedded again. Until the rebuild finishes, or if it fails (a warning in the upload report), the book is searched with its chunk vectors: windows of chunks that no longer exist are ignored.
 
 Check retrieval with no LLM (the rank of the passage that holds each answer, old search and new):
 
@@ -106,7 +106,12 @@ Check retrieval with no LLM (the rank of the passage that holds each answer, old
 venv/bin/python -m scripts.alwaraq_voice_search_eval scripts/alwaraq_voice_search_golden.jsonl
 ```
 
-Book 2226 (22 questions): **18/22** in the top 4, against 4/22 with chunk vectors only. Search time is about 230 ms from a laptop (one round trip; the database itself takes about 30 ms), against about 290 ms for the old two-round-trip search.
+| Book | Chunks / windows | In the top 4: old search | new | Database time (warm) |
+|---|---|---|---|---|
+| 2226 في صحراء ليبيا | 295 / 2,354 | 4/22 | **19/22** | ~30 ms |
+| 94 معجم البلدان | 3,893 / 31,137 | 0/12 | **5/12** (most others at ranks 5–33) | ~470–720 ms |
+
+Building took 40 s for 2226 and 8.5 min for 94 on a laptop (about 60 windows/s). The database time grows with the book's size: for 94 about 265 ms comparing the question with 31,137 windows and 175 ms of keyword matching. Book 94 is a dictionary of places, with several short entries per chunk, which is harder than a narrative book. Windows are not yet suited to the largest books (15,000–30,000 chunks, 120,000–240,000 windows): the comparison alone would take 1–2 s per question.
 
 ## Latency
 

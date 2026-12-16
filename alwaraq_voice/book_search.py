@@ -126,7 +126,13 @@ def _hybrid_sql(patterns: list[tuple[str, str]]) -> str:
         any_match = " + ".join(f"f.m{i}" for i in range(len(patterns)))
         keyword_ctes = f"""
         f AS MATERIALIZED (
-            SELECT id, {match_cols} FROM alwaraq_chunk_text WHERE bookid = %(b)s
+            SELECT id, {match_cols} FROM alwaraq_chunk_text
+            WHERE bookid = %(b)s
+              -- Books over the size cap skip keyword matching (it grows with the
+              -- book: ~0.9 s for 30,244 chunks); reads at most kmax index entries.
+              AND NOT EXISTS (
+                  SELECT 1 FROM alwaraq_chunk_text x WHERE x.bookid = %(b)s OFFSET %(kmax)s
+              )
         ),
         d AS (SELECT COUNT(*) AS n, {df_cols} FROM f),
         ktop AS (
@@ -190,11 +196,13 @@ def candidates(book_id: str, vector: str, query: str, n: int, top: int) -> list[
     """
     terms = arabic_terms.question_terms(query, config.KEYWORD_MAX_TERMS) if config.KEYWORD_WEIGHT > 0 else []
     patterns = [("~*" if arabic_terms.is_cased(t) else "~", arabic_terms.pattern(t)) for t in terms]
+    if terms and config.KEYWORD_PHRASES > 0:
+        patterns += [("~", p) for p in arabic_terms.question_phrases(query, config.KEYWORD_PHRASES)]
     params = {
         "v": vector, "b": book_id, "n": n, "top": top,
         "chunk": config.CHUNK_VECTOR_WEIGHT > 0,
         "ww": config.WINDOW_WEIGHT, "wc": config.CHUNK_VECTOR_WEIGHT, "wk": config.KEYWORD_WEIGHT,
-        "rrf": config.RRF_K,
+        "rrf": config.RRF_K, "kmax": config.KEYWORD_MAX_CHUNKS,
     }
     params.update({f"p{i}": p for i, (_, p) in enumerate(patterns)})
     try:

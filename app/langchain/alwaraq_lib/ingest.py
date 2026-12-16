@@ -35,6 +35,10 @@ EMBED_BATCH = int(os.getenv("ALWARAQ_UPLOAD_EMBED_BATCH", "16"))
 EMBED_PAUSE_S = float(os.getenv("ALWARAQ_UPLOAD_EMBED_PAUSE_S", "0.02"))  # lets waiting chat requests in
 EMBED_TORCH_THREADS = int(os.getenv("ALWARAQ_UPLOAD_EMBED_THREADS", "1"))  # §6.2: leave a core for chat
 QUICK_FAILURE_S = 30  # a worker that breaks this soon after starting is retried once
+# Window embeddings (alwaraq_chunk_windows, chunk_windows.py) after the chunks are saved:
+#   existing (default): only for a book that already had windows, so a re-upload keeps them;
+#   all: for every uploaded book; off: never (a book's old windows are then ignored by search).
+UPLOAD_WINDOWS = os.getenv("ALWARAQ_UPLOAD_WINDOWS", "existing").strip().lower()
 
 INSERT_BATCH = 500
 REUSE_FETCH_BATCH = 500
@@ -442,6 +446,50 @@ def _after_write(document_id: str, warnings: list[str]) -> dict:
     return done
 
 
+def _windows_before(document_id: str, warnings: list[str]) -> tuple[bool, dict[str, int]]:
+    """Before the write: does the book have windows, and which chunk text has them (for reuse)."""
+    if UPLOAD_WINDOWS not in ("existing", "all"):
+        return False, {}
+    from app.langchain.alwaraq_lib import chunk_windows
+
+    try:
+        return chunk_windows.has_windows(document_id), chunk_windows.snapshot(document_id)
+    except Exception as e:
+        warnings.append(f"windows snapshot failed: {type(e).__name__}: {e}"[:300])
+        return False, {}
+
+
+def _rebuild_windows(document_id: str, had: bool, reuse: dict[str, int], progress: _Progress,
+                     warnings: list[str]) -> dict:
+    """
+    After the write: bring the book's windows in line with its new chunks. Unchanged text keeps its
+    windows (copied to the new chunk ids); the rest is embedded like the chunks: one core, in
+    batches, with pauses. A failure is a warning: the book is then searched by its chunk vectors.
+    """
+    if UPLOAD_WINDOWS == "off" or (UPLOAD_WINDOWS == "existing" and not had):
+        return {"status": "skipped", "policy": UPLOAD_WINDOWS}
+    from app.langchain.alwaraq_lib import chunk_windows
+
+    def encode(texts: list[str]):
+        model = chunk_windows._model()
+        out = []
+        with _one_torch_thread():
+            for k in range(0, len(texts), EMBED_BATCH):
+                out.extend(model.encode(texts[k:k + EMBED_BATCH], batch_size=EMBED_BATCH))
+                done = min(k + EMBED_BATCH, len(texts))
+                progress("write", 0.7 + 0.3 * done / len(texts), f"embedding search windows {done:,}/{len(texts):,}")
+                if EMBED_PAUSE_S:
+                    time.sleep(EMBED_PAUSE_S)
+        return out
+
+    try:
+        progress("write", 0.7, "updating the search windows", force=True)
+        return chunk_windows.build_book(document_id, log=log.info, reuse_by_hash=reuse, encode=encode)
+    except Exception as e:
+        warnings.append(f"windows step failed: {type(e).__name__}: {e}"[:300])
+        return {"status": "failed"}
+
+
 def _self_check(document_id: str, chunk_count: int, checks: list[tuple[int, str]]) -> dict:
     from app.langchain.alwaraq_lib import db, retrieval
     from app.langchain.alwaraq_lib.normalize import question_keywords
@@ -538,6 +586,7 @@ def finish(job: dict, prepared: dict, started: float) -> None:
     report["chunks_embedding_reused"] = reused
 
     # 8. write
+    had_windows, window_reuse = _windows_before(document_id, warnings)
     progress("write", 0.0, "saving the book", force=True)
     lo, hi = _write_chunks(document_id, chunks, vectors)
     progress("write", 0.4, "saving the book details", force=True)
@@ -547,6 +596,8 @@ def finish(job: dict, prepared: dict, started: float) -> None:
         warnings.append(f"book details step failed: {type(e).__name__}: {e}"[:300])
     progress("write", 0.6, "updating the book's profile, card and caches", force=True)
     report["after_write"] = _after_write(document_id, warnings)
+    # Before the self-check, so it tests the search the book is served with.
+    report["windows"] = _rebuild_windows(document_id, had_windows, window_reuse, progress, warnings)
 
     # 9. self-check
     progress("check", 0.0, "checking the result", force=True)

@@ -31,6 +31,8 @@ class FinishTest(unittest.TestCase):
             mock.patch.object(ingest, "_self_check", return_value={
                 "counts_ok": True, "retrieval_ok": True, "retrieval_check": "1/1"}),
             mock.patch.object(ingest, "_current_book_rows", return_value={"n": 2, "lo": 10, "hi": 11}),
+            mock.patch.object(ingest, "_windows_before", return_value=(True, {"h": 5})),
+            mock.patch.object(ingest, "_rebuild_windows", return_value={"status": "done"}),
         ]
         self.m = {p.attribute: p.start() for p in patches}
         for p in patches:
@@ -49,6 +51,19 @@ class FinishTest(unittest.TestCase):
         self.m["_write_chunks"].assert_called_once()
         self.assertEqual(kw["report"]["retrieval_check"], "1/1")
 
+    def test_windows_snapshot_before_write_and_rebuild_before_self_check(self):
+        order = []
+        self.m["_windows_before"].side_effect = lambda *a: order.append("snapshot") or (True, {"h": 5})
+        self.m["_write_chunks"].side_effect = lambda *a: order.append("write") or (10, 11)
+        self.m["_rebuild_windows"].side_effect = lambda *a: order.append("windows") or {"status": "done"}
+        self.m["_self_check"].side_effect = lambda *a: order.append("check") or {
+            "counts_ok": True, "retrieval_ok": True, "retrieval_check": "1/1"}
+        ingest.finish(self.job, _prepared(), 0)
+        self.assertEqual(order, ["snapshot", "write", "windows", "check"])
+        args = self.m["_rebuild_windows"].call_args[0]
+        self.assertEqual(args[:3], ("91966", True, {"h": 5}))
+        self.assertEqual(self._finished()[1]["report"]["windows"], {"status": "done"})
+
     def test_dry_run_writes_nothing(self):
         ingest.finish(dict(self.job, dry_run=True), _prepared(), 0)
         state, kw = self._finished()
@@ -56,6 +71,7 @@ class FinishTest(unittest.TestCase):
         self.assertTrue(kw["report"]["dry_run"])
         self.m["_write_chunks"].assert_not_called()
         self.m["_vectors"].assert_not_called()
+        self.m["_rebuild_windows"].assert_not_called()
 
     def test_unchanged_when_hash_and_rows_match_last_run(self):
         self.jobs.last_finished.return_value = {"job_id": "j0", "text_hash": "h1", "chunk_count": 2,
@@ -254,3 +270,39 @@ class CheckQueriesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RebuildWindowsPolicyTest(unittest.TestCase):
+    def _run(self, policy, had, build=None):
+        from app.langchain.alwaraq_lib import chunk_windows
+
+        warnings = []
+        build = build or mock.Mock(return_value={"status": "done"})
+        with mock.patch.object(ingest, "UPLOAD_WINDOWS", policy), \
+                mock.patch.object(chunk_windows, "build_book", build):
+            out = ingest._rebuild_windows("7", had, {"h": 1}, mock.Mock(), warnings)
+        return out, build, warnings
+
+    def test_existing_policy_skips_a_book_without_windows(self):
+        out, build, _ = self._run("existing", had=False)
+        self.assertEqual(out["status"], "skipped")
+        build.assert_not_called()
+
+    def test_existing_policy_rebuilds_a_book_with_windows_reusing_unchanged_text(self):
+        out, build, _ = self._run("existing", had=True)
+        self.assertEqual(out["status"], "done")
+        self.assertEqual(build.call_args.kwargs["reuse_by_hash"], {"h": 1})
+
+    def test_all_policy_builds_new_books(self):
+        _, build, _ = self._run("all", had=False)
+        build.assert_called_once()
+
+    def test_off(self):
+        out, build, _ = self._run("off", had=True)
+        self.assertEqual(out["status"], "skipped")
+        build.assert_not_called()
+
+    def test_failure_is_a_warning(self):
+        out, _, warnings = self._run("existing", had=True, build=mock.Mock(side_effect=RuntimeError("boom")))
+        self.assertEqual(out["status"], "failed")
+        self.assertIn("windows step failed", warnings[0])

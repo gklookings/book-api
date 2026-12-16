@@ -83,6 +83,12 @@ WINDOW_WEIGHT = _float("ALWARAQ_VOICE_WINDOW_WEIGHT", 1.0)
 CHUNK_VECTOR_WEIGHT = _float("ALWARAQ_VOICE_CHUNK_VECTOR_WEIGHT", 0.0)
 KEYWORD_WEIGHT = _float("ALWARAQ_VOICE_KEYWORD_WEIGHT", 1.0)
 KEYWORD_MAX_TERMS = _int("ALWARAQ_VOICE_KEYWORD_MAX_TERMS", 8)
+# Pairs of adjacent words searched as phrases (names: «دير عمان», «وادي موسى»).
+KEYWORD_PHRASES = _int("ALWARAQ_VOICE_KEYWORD_PHRASES", 3)
+# Keyword matching scans every chunk of the book, so it is skipped for books with
+# more chunks than this (about the largest 1%: 0.6-2.3 s extra per question on
+# the 15-30k-chunk dictionaries). Book 94 (3,893 chunks) took ~175 ms.
+KEYWORD_MAX_CHUNKS = _int("ALWARAQ_VOICE_KEYWORD_MAX_CHUNKS", 5000)
 # Earlier user turns folded into the search text, so a follow-up such as
 # "and what happened to him after that?" still finds the right passages.
 SEARCH_PREVIOUS_TURNS = _int("ALWARAQ_VOICE_SEARCH_PREVIOUS_TURNS", 1)

@@ -52,6 +52,7 @@ STOPWORDS = set(
         هناك هنالك يعني معناه معنى عبارة شيء شي اريد أريد ممكن لو سمحت تقول تعرف
         انني إنني اني إني انه إنه انها إنها ان أن إن لكن بل اذا إذا حتى ايضا أيضا
         فيه فيها منه منها عليه عليها له لها به بها الذي اللي شو ايش وش ولا الا إلا مش
+        بهذا لهذا وهذا فهذا بهذه لهذه وهذه اسم الاسم اسمه سمي سميت يسمى تسمى
         what who whom whose how when where why which did does do is are was were be
         the a an of in on at about to and or with from by for into tell me say said
         write wrote describe book author this that these those he she it they his her
@@ -102,3 +103,33 @@ def question_terms(text: str, max_terms: int = 8) -> list[str]:
         if len(out) >= max_terms:
             break
     return out
+
+
+# Between the two words of a phrase: an attached pronoun or ending on the first
+# word, then a clitic and/or the article on the second («دير عمان»، «وادي موسى»،
+# «عقبة الطائف» → «عقبه الطايف»).
+_PHRASE_JOIN = r"\S{0,3}\s+(?:[وفبكل]?ال|لل|[وفبكل])?"
+
+
+def question_phrases(text: str, max_phrases: int = 3) -> list[str]:
+    """
+    Regex patterns for pairs of ADJACENT content words, e.g. a place or person's
+    name. In a book where each word is common (a dictionary of places, where
+    «حلب» or «عمان» is in hundreds of chunks) the pair is what points to the
+    right entry. Only pairs of Arabic words of 3+ letters, in the order spoken.
+    """
+    words = normalize(text).lower().split()
+    out = []
+    for a, b in zip(words, words[1:]):
+        if a in STOPWORDS or b in STOPWORDS:
+            continue
+        sa, sb = stem(a), stem(b)
+        if not (_ARABIC_ONLY_RE.match(sa) and _ARABIC_ONLY_RE.match(sb)) or min(len(sa), len(sb)) < 3:
+            continue
+        p = re.escape(sa) + _PHRASE_JOIN + re.escape(sb)
+        if p not in out:
+            out.append(p)
+        if len(out) >= max_phrases:
+            break
+    return out
+

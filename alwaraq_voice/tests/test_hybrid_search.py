@@ -127,3 +127,32 @@ def test_search_falls_back_when_tables_are_missing(monkeypatch, fake_embed):
 def test_empty_query_searches_nothing(monkeypatch):
     monkeypatch.setattr(book_search.db, "fetch_all", lambda *a: pytest.fail("no query expected"))
     assert book_search.search("2226", "  ") == []
+
+
+# ── Phrases and the size cap ────────────────────────────────────────────────
+
+
+def test_phrases_join_adjacent_content_words():
+    import re
+
+    phrases = arabic_terms.question_phrases("لماذا سمي وادي موسى بهذا الاسم؟")
+    assert len(phrases) == 1  # «سمي» and «بهذا» are stopwords
+    assert re.search(phrases[0], arabic_terms.normalize("وادي مُوسى: منسوب إلى موسى"))
+    assert re.search(arabic_terms.question_phrases("عقبة الطائف")[0], arabic_terms.normalize("عقبة الطائف"))
+
+
+def test_no_phrases_from_english_or_short_words():
+    assert arabic_terms.question_phrases("Where is the island of Duhl located?") == []
+
+
+def test_keyword_list_is_capped_by_book_size():
+    sql = book_search._hybrid_sql([("~", "x")])
+    assert "OFFSET %(kmax)s" in sql
+
+
+def test_phrases_and_cap_are_sent(monkeypatch, fake_embed):
+    captured = {}
+    monkeypatch.setattr(book_search.db, "fetch_all", lambda sql, params: captured.update(params) or [])
+    book_search.search("94", "لماذا سمي وادي موسى بهذا الاسم؟")
+    assert captured["kmax"] == config.KEYWORD_MAX_CHUNKS
+    assert any("موسي" in v for k, v in captured.items() if k.startswith("p") and "\\s+" in str(v))
