@@ -2,7 +2,9 @@
 
 A spoken conversation about **one book**: the listener talks, the assistant answers aloud. Speech in, speech out; there is no text input.
 
-It runs **inside the main book-api process**, on the same port (6000) and the same `https://evai.in` domain as the other AI modules. `app/server/api.py` includes its router; that is the only line outside this folder that knows about it. The code lives in its own package, `alwaraq_voice/`, and has its own read-only database pool. It imports nothing from `app/` and does not change any existing module, including Ask Alwaraq v2. It only **reads** the shared `books` table (the per-book chunks and embeddings behind `/chromadb/answer`) and, for the title and author, `alwaraq_books`.
+It runs **inside the main book-api process**, on the same port (6000) and the same `https://evai.in` domain as the other AI modules. `app/server/api.py` includes its router. The code lives in its own package, `alwaraq_voice/`, and has its own read-only database pool. It imports nothing from `app/` and does not change any existing module, including Ask Alwaraq v2. It only **reads** the shared `books` table (the per-book chunks and embeddings behind `/chromadb/answer`) and, for the title and author, `alwaraq_books`.
+
+The call machinery (WebRTC handshake, speech-only STT, the Pipecat pipeline, putting passages before each answer, the read-only pool) lives in `voice_core/`, shared with [Dairalaqool Voice](../dairalaqool_voice/README.md). This package holds only what is Alwaraq's: the book search, the prompts, the settings and the routes. Both products share one registry of active calls, so `ALWARAQ_VOICE_MAX_SESSIONS` and `activeCalls` in `/health` count the calls of both.
 
 ```
 browser mic ──WebRTC──▶ OpenAI streaming STT ──▶ user turn (Silero VAD)
@@ -18,13 +20,13 @@ Built on [Pipecat](https://github.com/pipecat-ai/pipecat) 1.18 with SmallWebRTC,
 
 | File | What it does |
 |---|---|
-| `routes.py` | The APIRouter mounted at `/alwaraq-voice`: WebRTC offer/ICE endpoints, a book check, health, startup/shutdown |
-| `bot.py` | One call: the Pipecat pipeline, greeting, stop button, hang-up |
-| `book_context.py` | Before each LLM call, searches the book and hands the LLM a copy of the context with the passages |
+| `routes.py` | The APIRouter mounted at `/alwaraq-voice`: WebRTC offer/ICE endpoints (via `voice_core.webrtc`), a book check, health, startup/shutdown |
+| `bot.py` | One call about one book: fills in the book, prompts and settings for `voice_core.call.run_call` (the Pipecat pipeline, greeting, stop button, hang-up) |
+| `book_context.py` | Binds `voice_core.context.KnowledgeContextInjector` to one book: before each LLM call it searches the book and hands the LLM a copy of the context with the passages |
 | `book_search.py` | Embeds the question and runs an exact vector search over one book's chunks |
-| `stt.py` | OpenAI streaming speech-to-text that sends only the listener's speech, not the silence |
+| `stt.py` | Re-exports `voice_core.stt`: OpenAI streaming speech-to-text that sends only the listener's speech, not the silence |
 | `prompts.py` | System prompt (short spoken answers, grounded in the book, one book only), greeting |
-| `db.py` | Its own read-only connection pool |
+| `db.py` | Its own read-only connection pool (`voice_core.db.ReadOnlyPool`) |
 | `config.py` | All settings (env vars `ALWARAQ_VOICE_*`, see `.env.example`) |
 
 ## Run locally
@@ -42,7 +44,7 @@ venv/bin/python main.py                      # http://localhost:6000/alwaraq-voi
 Tests:
 
 ```bash
-venv/bin/python -m pytest alwaraq_voice/tests -q             # voice (pytest)
+venv/bin/python -m pytest alwaraq_voice/tests dairalaqool_voice/tests -q   # voice (pytest)
 venv/bin/python -m unittest discover -s tests -t .            # the existing suite, unchanged
 ```
 
@@ -106,8 +108,8 @@ If speech-to-text, the LLM or text-to-speech stops working for good (bad key, no
 1. **Networking for WebRTC.** The audio flows over UDP between the browser and the server, not through Apache. See steps 3 and 5 of "Deploy on evai.in" below. Without them, listeners connect but hear nothing.
 2. **Access.** Like `/chromadb/answer`, this has no auth. The frontend gates it (signed in and subscribed); add a server-side check before a public launch, because every call costs OpenAI usage.
 3. **Answer quality.** Search is by meaning only. Ask Alwaraq v2 also matches keywords, such as exact names and places, through `alwaraq_chunk_text`. Adding that here, with the same Arabic normalization, is the main quality step left.
-4. **Voice.** Try other OpenAI voices (`ALWARAQ_VOICE_TTS_VOICE`) and `TTS_INSTRUCTIONS` on real Arabic answers, or plug in a dedicated Arabic TTS (Pipecat supports ElevenLabs, Azure, Google and others) by changing `_tts()` in `bot.py`.
-5. **Load.** Every call runs inside the book-api process: voice detection on each 20 ms of audio, resampling, WebRTC. `ALWARAQ_VOICE_MAX_SESSIONS` (default 20) caps concurrent calls; watch CPU on the instance as usage grows, and lower the cap if the text APIs slow down. The process must stay a single worker: a call's ICE PATCH has to reach the process that took its offer.
+4. **Voice.** Try other OpenAI voices (`ALWARAQ_VOICE_TTS_VOICE`) and `TTS_INSTRUCTIONS` on real Arabic answers, or plug in a dedicated Arabic TTS (Pipecat supports ElevenLabs, Azure, Google and others) by changing `_tts()` in `voice_core/call.py` (used by both voice products).
+5. **Load.** Every call runs inside the book-api process: voice detection on each 20 ms of audio, resampling, WebRTC. `ALWARAQ_VOICE_MAX_SESSIONS` (default 20) caps concurrent calls, counting Dairalaqool Voice calls too; watch CPU on the instance as usage grows, and lower the cap if the text APIs slow down. The process must stay a single worker: a call's ICE PATCH has to reach the process that took its offer.
 
 ## Deploy on evai.in (AWS Lightsail, Bitnami Apache, PM2)
 

@@ -58,6 +58,14 @@ except Exception as e:
     # run every other route as usual instead of failing to start.
     alwaraq_voice_router = None
     print(f"[alwaraq-voice] disabled, voice routes not loaded: {e}")
+try:
+    from dairalaqool_voice.routes import router as dairalaqool_voice_router
+    from dairalaqool_voice import search as dairalaqool_voice_search
+except Exception as e:
+    # Same as Alwaraq Voice: without pipecat-ai the rest of the app runs as usual.
+    dairalaqool_voice_router = None
+    dairalaqool_voice_search = None
+    print(f"[dairalaqool-voice] disabled, voice routes not loaded: {e}")
 
 from app.langchain.scientist import (
     give_clue,
@@ -77,6 +85,8 @@ app.include_router(science_museum_quiz_router)
 app.include_router(alwaraq_router)
 if alwaraq_voice_router is not None:
     app.include_router(alwaraq_voice_router)
+if dairalaqool_voice_router is not None:
+    app.include_router(dairalaqool_voice_router)
 
 from app.server.upload_v2_routes import router as upload_v2_router
 from app.langchain.alwaraq_lib import upload_jobs as _upload_jobs
@@ -389,6 +399,9 @@ async def create_diaralaqool_model(
 
         # Return the success response if everything goes well
         if status_code == 200:
+            if dairalaqool_voice_search is not None:
+                dairalaqool_voice_search.invalidate()  # voice reloads the collection
+
             return {
                 "status": data["status"],
                 "status_code": status_code,

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from loguru import logger
 
 from alwaraq_voice import config, db
+from voice_core.passages import Passage
 
 _model = None
 _model_lock = threading.Lock()
@@ -46,13 +47,6 @@ class BookInfo:
     book_id: str
     title: str | None
     author: str | None
-
-
-@dataclass(frozen=True)
-class Passage:
-    chunk_id: int
-    text: str
-    score: float
 
 
 def _get_model():
