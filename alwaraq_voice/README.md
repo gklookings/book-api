@@ -23,7 +23,7 @@ Built on [Pipecat](https://github.com/pipecat-ai/pipecat) 1.18 with SmallWebRTC,
 | `routes.py` | The APIRouter mounted at `/alwaraq-voice`: WebRTC offer/ICE endpoints (via `voice_core.webrtc`), a book check, health, startup/shutdown |
 | `bot.py` | One call about one book: fills in the book, prompts and settings for `voice_core.call.run_call` (the Pipecat pipeline, greeting, stop button, hang-up) |
 | `book_context.py` | Binds `voice_core.context.KnowledgeContextInjector` to one book: before each LLM call it searches the book and hands the LLM a copy of the context with the passages |
-| `book_search.py` | Embeds the question and runs an exact vector search over one book's chunks |
+| `book_search.py` | Embeds the question and searches one book: window vectors plus keywords, merged by rank, in one query (see [Book search](#book-search)) |
 | `stt.py` | Re-exports `voice_core.stt`: OpenAI streaming speech-to-text that sends only the listener's speech, not the silence |
 | `prompts.py` | System prompt (short spoken answers, grounded in the book, one book only), greeting |
 | `db.py` | Its own read-only connection pool (`voice_core.db.ReadOnlyPool`) |
@@ -80,6 +80,33 @@ Over the WebRTC data channel (RTVI protocol), the client receives Pipecat's stan
 - `{"type": "book-search", "passages": 4, "ms": 210}` for each question.
 
 The client sends the client message `stop-speaking` to cut the bot off.
+
+## Book search
+
+Each chunk in `books` is 512 tokens long, but the embedding model reads only the first 128 and drops the rest. So the chunk vectors in `books` describe only the first quarter of each chunk. On book 2226, a proverb at token 184 of its chunk ranked 68th–177th of 295 for every wording of the question, and the bot never saw it.
+
+The search therefore combines, in one database round trip:
+
+- **Windows** (`alwaraq_chunk_windows`, [migrations/012](../migrations/012_alwaraq_chunk_windows.sql)): overlapping 120-token windows of every chunk (every 60 tokens, about 8 per chunk), embedded with the same model. A chunk scores by its best window. When a chunk is longer than `ALWARAQ_VOICE_PASSAGE_MAX_CHARS`, the passage is cut around that window.
+- **Keywords** (`alwaraq_chunk_text`, the chat's keyword index): the question's content words, without question words, «ال» or attached pronouns. A three-letter stem also matches its plurals (قبر → قبور، مقابر), [voice_core/arabic_terms.py](../voice_core/arabic_terms.py). A term is weighted by how rare it is in the book.
+
+The two lists are merged by weighted reciprocal rank. A book with no windows yet is searched with its chunk vectors and keywords, so nothing changes for it. The chunk vectors are left out when windows exist (`ALWARAQ_VOICE_CHUNK_VECTOR_WEIGHT=0`). On 2226, giving them weight 0.5 moved the proverb questions down to ranks 3–18, and weight 1.0 dropped the score from 18 to 12 of 22 questions in the top 4.
+
+Build a book's windows (local model, no OpenAI calls; about 40 s for 2226 on a laptop):
+
+```bash
+venv/bin/python -m scripts.alwaraq_build_windows 2226 [more ids] [--dry-run]
+```
+
+A book re-uploaded after that is searched as before until its windows are rebuilt: windows of chunks that no longer exist are ignored.
+
+Check retrieval with no LLM (the rank of the passage that holds each answer, old search and new):
+
+```bash
+venv/bin/python -m scripts.alwaraq_voice_search_eval scripts/alwaraq_voice_search_golden.jsonl
+```
+
+Book 2226 (22 questions): **18/22** in the top 4, against 4/22 with chunk vectors only. Search time is about 230 ms from a laptop (one round trip; the database itself takes about 30 ms), against about 290 ms for the old two-round-trip search.
 
 ## Latency
 

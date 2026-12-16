@@ -74,7 +74,7 @@ Over the data channel the client gets the same Pipecat RTVI events as Alwaraq Vo
 
 The client sends `stop-speaking` to cut the bot off.
 
-**Frontend:** the same client code as the Alwaraq voice page. Use the base URL `/dairalaqool-voice`, leave out `bookId`, and call `/info` instead of `/books/{id}`.
+**Frontend:** the al-Mutanabbi React website (a separate project from the Alwaraq site), with the Pipecat browser client (`@pipecat-ai/client-js` + `@pipecat-ai/small-webrtc-transport`). The full brief is in [DAIRALAQOOL_VOICE_FE_PROMPT.md](../DAIRALAQOOL_VOICE_FE_PROMPT.md). **Mobile:** the al-Mutanabbi React Native CLI app, with `@pipecat-ai/react-native-small-webrtc-transport`; brief in [DAIRALAQOOL_VOICE_RN_PROMPT.md](../DAIRALAQOOL_VOICE_RN_PROMPT.md). The browser calls `https://evai.in/dairalaqool-voice` from that site's own domain, so check CORS for that origin.
 
 ## Run and test locally
 

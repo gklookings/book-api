@@ -262,6 +262,58 @@ def vector_search_books(
     return lists
 
 
+def windows_enabled() -> bool:
+    """Window search (alwaraq_chunk_windows) is on unless ALWARAQ_WINDOWS is off/0/false."""
+    return os.getenv("ALWARAQ_WINDOWS", "on").strip().lower() not in ("off", "0", "false", "no")
+
+
+def window_search_books(
+    document_ids: list[str], vector_literals: list[str], per_book_limit: int
+) -> list[list[dict]]:
+    """
+    Like vector_search_books, over the window vectors of alwaraq_chunk_windows
+    (migrations/012): one ranked list per query vector, a chunk scored by its
+    best window. The chunk vectors in `books` describe only the first 128 tokens
+    of each chunk; the windows cover all of it. Books with no windows return no
+    rows here (and an empty result when the table does not exist).
+    """
+    if not document_ids or not vector_literals or not windows_enabled():
+        return []
+    n = len(vector_literals)
+    dist_cols = ", ".join(f"embedding <=> %s::vector AS d{i}" for i in range(n))
+    best_cols = ", ".join(f"MIN(d{i}) AS d{i}" for i in range(n))
+    rank_cols = ", ".join(f"row_number() OVER (PARTITION BY bookid ORDER BY d{i}) AS r{i}" for i in range(n))
+    keep = " OR ".join(f"r.r{i} <= %s" for i in range(n))
+    sql = f"""
+        WITH w AS (
+            SELECT chunk_id, bookid, {dist_cols}
+            FROM alwaraq_chunk_windows
+            WHERE bookid = ANY(%s)
+        ),
+        best AS (SELECT chunk_id, bookid, {best_cols} FROM w GROUP BY chunk_id, bookid),
+        r AS (SELECT best.*, {rank_cols} FROM best)
+        SELECT r.*, b.text_content
+        FROM r JOIN books b ON b.id = r.chunk_id
+        WHERE {keep}
+    """
+    params = list(vector_literals) + [list(document_ids)] + [per_book_limit] * n
+    rows = _safe_fetch_all(sql, params)
+    if not rows:
+        return []
+    lists = []
+    for i in range(n):
+        hits = sorted((r for r in rows if r[f"r{i}"] <= per_book_limit), key=lambda r: r[f"d{i}"])
+        lists.append(
+            [_books_passage(r["bookid"], r["text_content"], 1 - float(r[f"d{i}"]), r["chunk_id"]) for r in hits]
+        )
+    return lists
+
+
+def drop_books(lists: list[list[dict]], document_ids: set[str]) -> list[list[dict]]:
+    """The ranked lists without the passages of `document_ids`."""
+    return [[p for p in lst if p["document_id"] not in document_ids] for lst in lists]
+
+
 def keyword_search_books(document_ids: list[str], keywords: list[str], per_book_limit: int) -> list[dict]:
     """
     Keyword search on normalized text for all `document_ids` in one scan, scored
@@ -619,12 +671,19 @@ def retrieve(
 
     with ThreadPoolExecutor(max_workers=max(2, SEARCH_CONCURRENCY)) as pool:
         vec_f = pool.submit(_run, "vector", vector_search_books, plain_books, vectors, per_query_limit)
+        win_f = pool.submit(_run, "windows", window_search_books, plain_books, vectors, per_query_limit)
         kw_f = pool.submit(_run, "keyword", keyword_search_books, plain_books, kws, per_query_limit)
         page_fs = [
             pool.submit(_run, doc_id, _search_page_indexed_book, doc_id, book_id, vectors, kws, per_query_limit)
             for doc_id, book_id in page_books
         ]
-        for lst in vec_f.result() or []:
+        # A book with windows is searched by its windows INSTEAD of its chunk
+        # vectors: they cover the whole chunk, and the chunk vectors (its first
+        # 128 tokens) out-voted them when both were fused (Alwaraq Voice eval on
+        # book 2226: 18/22 questions in the top 4 with windows alone, 12/22 with both).
+        window_lists = win_f.result() or []
+        windowed = {p["document_id"] for lst in window_lists for p in lst}
+        for lst in drop_books(vec_f.result() or [], windowed) + window_lists:
             ranked_lists.append((lst, 1.0))
         ranked_lists.append((kw_f.result() or [], KEYWORD_WEIGHT))
         # Library-wide passage search runs alongside the rest, not after it.

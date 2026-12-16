@@ -31,6 +31,10 @@ def _int(name: str, default: int) -> int:
     return int(_get(name, str(default)))
 
 
+def _float(name: str, default: float) -> float:
+    return float(_get(name, str(default)))
+
+
 # ── Routes (served by the main book-api app) ────────────────────────────────
 ROUTE_PREFIX = _get("ALWARAQ_VOICE_ROUTE_PREFIX", "/alwaraq-voice").rstrip("/")
 MAX_SESSIONS = _int("ALWARAQ_VOICE_MAX_SESSIONS", 20)
@@ -68,6 +72,17 @@ DEFAULT_LANGUAGE = _get("ALWARAQ_VOICE_LANGUAGE", "ar")
 EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
 TOP_K = _int("ALWARAQ_VOICE_TOP_K", 4)
 PASSAGE_MAX_CHARS = _int("ALWARAQ_VOICE_PASSAGE_MAX_CHARS", 1500)
+# Hybrid search (book_search.py): candidates taken from each ranked list before
+# they are merged by reciprocal rank (RRF_K), and each list's weight.
+# Windows (alwaraq_chunk_windows) cover the whole chunk; the chunk vectors in
+# `books` cover only its first 128 tokens, so with windows they add little and
+# are off by default. A book with no windows is searched with its chunk vectors.
+SEARCH_CANDIDATES = _int("ALWARAQ_VOICE_SEARCH_CANDIDATES", 20)
+RRF_K = _int("ALWARAQ_VOICE_RRF_K", 60)
+WINDOW_WEIGHT = _float("ALWARAQ_VOICE_WINDOW_WEIGHT", 1.0)
+CHUNK_VECTOR_WEIGHT = _float("ALWARAQ_VOICE_CHUNK_VECTOR_WEIGHT", 0.0)
+KEYWORD_WEIGHT = _float("ALWARAQ_VOICE_KEYWORD_WEIGHT", 1.0)
+KEYWORD_MAX_TERMS = _int("ALWARAQ_VOICE_KEYWORD_MAX_TERMS", 8)
 # Earlier user turns folded into the search text, so a follow-up such as
 # "and what happened to him after that?" still finds the right passages.
 SEARCH_PREVIOUS_TURNS = _int("ALWARAQ_VOICE_SEARCH_PREVIOUS_TURNS", 1)

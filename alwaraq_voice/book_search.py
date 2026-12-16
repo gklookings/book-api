@@ -1,10 +1,15 @@
 """
 Passages from ONE book for a spoken question.
 
-Reads the existing `books` table (bookid, text_content, embedding_vector), always
-filtered by a single bookid. The distance is computed over that book's rows only
-(MATERIALIZED), so the search is exact: the table's ivfflat index is built over
-the whole library and, used with a bookid filter, can return too few rows.
+Reads the existing `books` table (bookid, text_content, embedding_vector), the
+window vectors in `alwaraq_chunk_windows` and the keyword index
+`alwaraq_chunk_text`, always filtered by a single bookid. Distances are computed
+over that book's rows only (MATERIALIZED), so the search is exact: the table's
+ivfflat index is built over the whole library and, used with a bookid filter,
+can return too few rows.
+
+Why windows: `books` chunks are 512 tokens but the embedding model reads only
+the first 128, so a chunk vector says nothing about the rest of the chunk.
 """
 
 import sys
@@ -14,7 +19,10 @@ from dataclasses import dataclass
 
 from loguru import logger
 
+from psycopg2 import errors as pg_errors
+
 from alwaraq_voice import config, db
+from voice_core import arabic_terms
 from voice_core.passages import Passage
 
 _model = None
@@ -78,21 +86,159 @@ def _vector_literal(vector: list[float]) -> str:
     return "[" + ",".join(f"{x:.7g}" for x in vector) + "]"
 
 
-_SEARCH_SQL = """
+# Today's search: the chunk vectors in `books`, which describe only the first
+# 128 tokens of each chunk. Used alone when the hybrid search cannot run (its
+# tables are missing), and by scripts/alwaraq_voice_search_eval.py.
+_CHUNK_SQL = """
     WITH d AS MATERIALIZED (
         SELECT id, embedding_vector <=> %s::vector AS dist
         FROM books
         WHERE bookid = %s
-    ),
-    top AS (SELECT id, dist FROM d ORDER BY dist LIMIT %s)
-    SELECT b.id, b.text_content, top.dist
-    FROM top JOIN books b ON b.id = top.id
-    ORDER BY top.dist
+    )
+    SELECT id, dist FROM d ORDER BY dist LIMIT %s
 """
 
+_TEXT_SQL = "SELECT id, text_content FROM books WHERE id = ANY(%s)"
 
-def search(book_id: str, query: str, top_k: int | None = None) -> list[Passage]:
-    """The `top_k` passages of `book_id` closest in meaning to `query`."""
+
+def _hybrid_sql(patterns: list[tuple[str, str]]) -> str:
+    """
+    ONE statement (one round trip) returning, for one book, the candidates of
+    each ranked list with their rank in it and the chunk's text:
+      w: window vectors (alwaraq_chunk_windows): the best window of each chunk,
+         with the span of the chunk that window covers;
+      c: chunk vectors (`books`), only when %(chunk)s is true or the book has no
+         windows, so a book without windows is still searched by meaning;
+      k: keyword hits (alwaraq_chunk_text), scored by IDF within the book: a term
+         found in most chunks counts for little, a rare one (a name) for a lot.
+    `patterns`: (regex operator, pattern) per search term; may be empty.
+    The lists are merged in the statement by weighted reciprocal rank
+    (sum of weight / (rrf + rank)), and only the best %(top)s chunks' text is
+    sent back. Windows of chunks that no longer exist in `books` are ignored.
+    """
+    keyword_ctes, keyword_hits = "", ""
+    if patterns:
+        match_cols = ", ".join(
+            f"(text_normalized {op} %(p{i})s)::int AS m{i}" for i, (op, _) in enumerate(patterns)
+        )
+        df_cols = ", ".join(f"SUM(m{i}) AS d{i}" for i in range(len(patterns)))
+        score = " + ".join(f"f.m{i} * LN((d.n + 1.0) / (d.d{i} + 1.0))" for i in range(len(patterns)))
+        any_match = " + ".join(f"f.m{i}" for i in range(len(patterns)))
+        keyword_ctes = f"""
+        f AS MATERIALIZED (
+            SELECT id, {match_cols} FROM alwaraq_chunk_text WHERE bookid = %(b)s
+        ),
+        d AS (SELECT COUNT(*) AS n, {df_cols} FROM f),
+        ktop AS (
+            SELECT f.id, row_number() OVER (ORDER BY ({score}) DESC, f.id) AS rk
+            FROM f, d WHERE ({any_match}) > 0
+            ORDER BY rk LIMIT %(n)s
+        ),"""
+        keyword_hits = "UNION ALL SELECT 'k', id, rk, NULL, NULL FROM ktop"
+    return f"""
+        WITH w AS MATERIALIZED (
+            -- Only windows of chunks that still exist: after a re-upload, stale
+            -- windows must not hide the chunk vectors (has_windows stays false).
+            SELECT w.chunk_id, w.start_char, w.end_char, w.embedding <=> %(v)s::vector AS dist
+            FROM alwaraq_chunk_windows w JOIN books b ON b.id = w.chunk_id
+            WHERE w.bookid = %(b)s
+        ),
+        wbest AS (
+            SELECT DISTINCT ON (chunk_id) chunk_id, start_char, end_char, dist
+            FROM w ORDER BY chunk_id, dist
+        ),
+        wtop AS (
+            SELECT chunk_id AS id, start_char, end_char, row_number() OVER (ORDER BY dist) AS rk
+            FROM wbest ORDER BY rk LIMIT %(n)s
+        ),
+        c AS MATERIALIZED (
+            SELECT id, embedding_vector <=> %(v)s::vector AS dist
+            FROM books
+            WHERE bookid = %(b)s AND (%(chunk)s OR NOT EXISTS (SELECT 1 FROM wtop))
+        ),
+        ctop AS (SELECT id, row_number() OVER (ORDER BY dist) AS rk FROM c ORDER BY rk LIMIT %(n)s),{keyword_ctes}
+        hits AS (
+            SELECT 'w' AS src, id, rk, start_char, end_char FROM wtop
+            UNION ALL SELECT 'c', id, rk, NULL, NULL FROM ctop
+            {keyword_hits}
+        ),
+        fused AS (
+            SELECT h.id,
+                   json_object_agg(h.src, h.rk) AS ranks,
+                   SUM(CASE h.src WHEN 'w' THEN %(ww)s
+                                  WHEN 'k' THEN %(wk)s
+                                  ELSE CASE WHEN EXISTS (SELECT 1 FROM wtop) THEN %(wc)s ELSE 1.0 END
+                       END / (%(rrf)s + h.rk)) AS score,
+                   MAX(h.start_char) AS start_char, MAX(h.end_char) AS end_char
+            FROM hits h
+            GROUP BY h.id
+        ),
+        best AS (SELECT * FROM fused WHERE score > 0 ORDER BY score DESC, id LIMIT %(top)s)
+        SELECT p.id, p.ranks, p.score, p.start_char, p.end_char, b.text_content,
+               EXISTS (SELECT 1 FROM wtop) AS has_windows
+        FROM best p JOIN books b ON b.id = p.id
+        ORDER BY p.score DESC, p.id
+    """
+
+
+def candidates(book_id: str, vector: str, query: str, n: int, top: int) -> list[dict] | None:
+    """
+    The `top` chunks of the hybrid search (see _hybrid_sql), best first: id,
+    `ranks` in each list ({"w": 3, "k": 1}), fused `score`, the best window's
+    span, the text and `has_windows`. None when the windows or keyword tables
+    do not exist.
+    """
+    terms = arabic_terms.question_terms(query, config.KEYWORD_MAX_TERMS) if config.KEYWORD_WEIGHT > 0 else []
+    patterns = [("~*" if arabic_terms.is_cased(t) else "~", arabic_terms.pattern(t)) for t in terms]
+    params = {
+        "v": vector, "b": book_id, "n": n, "top": top,
+        "chunk": config.CHUNK_VECTOR_WEIGHT > 0,
+        "ww": config.WINDOW_WEIGHT, "wc": config.CHUNK_VECTOR_WEIGHT, "wk": config.KEYWORD_WEIGHT,
+        "rrf": config.RRF_K,
+    }
+    params.update({f"p{i}": p for i, (_, p) in enumerate(patterns)})
+    try:
+        return db.fetch_all(_hybrid_sql(patterns), params)
+    except pg_errors.UndefinedTable:
+        return None
+
+
+def chunk_hits(book_id: str, vector: str, n: int) -> list[dict]:
+    return db.fetch_all(_CHUNK_SQL, (vector, book_id, n))
+
+
+def clip(text: str, max_chars: int, span: tuple[int, int] | None = None) -> str:
+    """
+    At most `max_chars` of a chunk. When the chunk is longer and the matching
+    window's span is known, the part kept is centred on that window, so a match
+    near the end of a long chunk is not cut off.
+    """
+    if len(text) <= max_chars:
+        return text
+    if not span:
+        return text[:max_chars]
+    middle = (span[0] + span[1]) // 2
+    start = max(0, min(middle - max_chars // 2, len(text) - max_chars))
+    return text[start: start + max_chars]
+
+
+def _old_search(book_id: str, vector: str, k: int) -> list[Passage]:
+    rows = chunk_hits(book_id, vector, k)
+    texts = {r["id"]: r["text_content"] for r in db.fetch_all(_TEXT_SQL, ([r["id"] for r in rows],))} if rows else {}
+    out = []
+    for r in rows:
+        text = (texts.get(r["id"]) or "").strip()
+        if text:
+            out.append(Passage(chunk_id=int(r["id"]), text=text[: config.PASSAGE_MAX_CHARS], score=1.0 - float(r["dist"])))
+    return out
+
+
+def search(book_id: str, query: str, top_k: int | None = None, *, clip_text: bool = True) -> list[Passage]:
+    """
+    The `top_k` passages of `book_id` that best answer `query`: window vectors
+    (the whole chunk) and keyword hits, merged by reciprocal rank. A book with
+    no windows is searched with its chunk vectors instead.
+    """
     query = (query or "").strip()
     if not query:
         return []
@@ -100,20 +246,32 @@ def search(book_id: str, query: str, top_k: int | None = None) -> list[Passage]:
     started = time.perf_counter()
     vector = _vector_literal(embed(query))
     embedded = time.perf_counter()
-    rows = db.fetch_all(_SEARCH_SQL, (vector, book_id, k))
+
+    # A few spare rows: a chunk with empty text is skipped.
+    rows = candidates(book_id, vector, query, max(config.SEARCH_CANDIDATES, k), k + 2)
+    if rows is None:
+        logger.warning(f"[alwaraq-voice] search {book_id}: hybrid tables missing, chunk vectors only")
+        return _old_search(book_id, vector, k)
+
+    passages = []
+    for row in rows:
+        text = (row["text_content"] or "").strip()
+        if not text:
+            continue
+        span = (row["start_char"], row["end_char"]) if row["start_char"] is not None else None
+        if clip_text:
+            text = clip(text, config.PASSAGE_MAX_CHARS, span)
+        passages.append(Passage(chunk_id=int(row["id"]), text=text, score=float(row["score"])))
+        if len(passages) >= k:
+            break
+    has_windows = bool(rows and rows[0]["has_windows"])
     logger.debug(
         f"[alwaraq-voice] search {book_id}: embed {1000 * (embedded - started):.0f} ms, "
-        f"db {1000 * (time.perf_counter() - embedded):.0f} ms"
+        f"db {1000 * (time.perf_counter() - embedded):.0f} ms, "
+        f"top ranks {[r['ranks'] for r in rows[:k]]}"
+        + ("" if has_windows else " (no windows: chunk vectors)")
     )
-    return [
-        Passage(
-            chunk_id=int(r["id"]),
-            text=(r["text_content"] or "").strip()[: config.PASSAGE_MAX_CHARS],
-            score=1.0 - float(r["dist"]),
-        )
-        for r in rows
-        if (r["text_content"] or "").strip()
-    ]
+    return passages
 
 
 def prewarm(book_id: str, hint: str | None = None) -> None:
