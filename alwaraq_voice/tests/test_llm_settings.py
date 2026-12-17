@@ -44,4 +44,5 @@ def test_empty_effort_is_not_sent():
 
 def test_reasoning_model_names():
     assert call.is_reasoning_model("gpt-5.1") and call.is_reasoning_model("o4-mini")
+    assert call.is_reasoning_model("gpt-6-luna") and call.is_reasoning_model("gpt-6.2-sol")
     assert not call.is_reasoning_model("gpt-4.1") and not call.is_reasoning_model("omni")

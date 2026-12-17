@@ -108,9 +108,9 @@ def _tts(spec: CallSpec) -> OpenAIRealtimeTTSService:
 
 
 def is_reasoning_model(model: str) -> bool:
-    """gpt-5* and o-series: max_completion_tokens instead of max_tokens, and a reasoning effort."""
+    """gpt-5*, gpt-6* and o-series: max_completion_tokens instead of max_tokens, and a reasoning effort."""
     m = (model or "").lower()
-    return m.startswith("gpt-5") or (len(m) > 1 and m[0] == "o" and m[1].isdigit())
+    return m.startswith(("gpt-5", "gpt-6")) or (len(m) > 1 and m[0] == "o" and m[1].isdigit())
 
 
 def _llm(spec: CallSpec) -> OpenAILLMService:
