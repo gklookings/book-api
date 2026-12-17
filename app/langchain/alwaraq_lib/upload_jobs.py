@@ -329,6 +329,8 @@ def public_status(job: dict) -> dict:
         "elapsed_s": elapsed,
         "report": job.get("report"),
         "error": job.get("error"),
+        # What the upload spent on OpenAI (or, for a dry run, would spend); set when the job finishes.
+        "openai_cost": (job.get("report") or {}).get("openai_cost") if isinstance(job.get("report"), dict) else None,
     }
 
 

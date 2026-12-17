@@ -22,7 +22,8 @@ STEPS = (
     "chunk",         # 6 final text, chunks, size check
     "embed",         # 7 local embedding model
     "write",         # 8 one transaction + book details, profile, card, caches
-    "check",         # 9 self-check and report
+    "prepare",       # 9 voice-search preparation: windows (local model) + OpenAI pieces (book_prep)
+    "check",         # 10 self-check and report
 )
 
 # Source.kind

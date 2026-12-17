@@ -32,3 +32,55 @@
 {"document_id": "94", "query": "شو قصة الحجر اللي كان يحمله موسى معه لما يرتحل؟", "expect": "كان معه الحجر الذي ذكره الله"}
 {"document_id": "94", "query": "Where is the island of Duhl located?", "expect": "جزيرة بين اليمن وبلاد البجة"}
 {"document_id": "94", "query": "ما هو ماء الأصيهب وأين يقع؟", "expect": "ماء قرب المروت في ديار بني تميم"}
+{"document_id": "12", "query": "ما المثل الذي يقال لمن يرى العيب الصغير في غيره وينسى عيبه الكبير؟", "expect": "كيف تبصر القذى في عين أخيك"}
+{"document_id": "12", "query": "متى يضرب مثل أكثر من الحمقى فأورد الماء؟", "expect": "يضرب لمن اتخذ ناصراً سفيهاً"}
+{"document_id": "12", "query": "ما معنى قول أبي الدرداء عن مقارضة الناس؟", "expect": "وجدت الناس إن قارضتهم قارضوك"}
+{"document_id": "12", "query": "ما المثل الذي يقول إن من كان معافى لا يحتاج إلى راق ولا طبيب؟", "expect": "في العافية خلف من الراقية"}
+{"document_id": "12", "query": "ما أصل المثل عن العارية التي جلبت الذم لأصحابها؟", "expect": "أعاروا شيئاً ثم استردوه فذموا"}
+{"document_id": "12", "query": "شو يعني المثل اللي بيقول إن العبد هو اللي ما عنده عبد؟", "expect": "يضرب لمن لا يكون له من يكفيه عمله"}
+{"document_id": "12", "query": "ماذا قالوا في عزل الولاة والعمال؟", "expect": "العزل طلاق الرجال وحيض العمال"}
+{"document_id": "12", "query": "ما قصة ابن مندلة مع هند امرأة حجر آكل المرار؟", "expect": "وأخذ امرأته هند الهنود"}
+{"document_id": "12", "query": "Which proverb compares a separation that can never be mended to a cracked glass?", "expect": "كصدع الزجاجة"}
+{"document_id": "12", "query": "ما هو أهون مظلوم في المثل العربي؟", "expect": "أهون مظلوم سقاء مروب"}
+{"document_id": "12", "query": "ما المثل الذي يضرب للشره الحريص على الطعام الذي يشتهي كل ما يذكر له؟", "expect": "يضرب للشره والحريص على الطعام"}
+{"document_id": "12", "query": "ما معنى المثل دماء الملوك أشفى من الكلب؟", "expect": "دماء الملوك أشفى من الكلب"}
+{"document_id": "805", "query": "ممن سرق المتنبي قوله قوموا انظروا كيف تسير الجبال؟", "expect": "انما سرقه من قول النابغة"}
+{"document_id": "805", "query": "كيف استقبل الرجل المتكبر الذي لبس سبعة أقبية ضيفه في الصيف؟", "expect": "ولبس سبعة أقبية ملونة"}
+{"document_id": "805", "query": "ما البيت الذي كان عمر بن الخطاب يتمثل به في السرور بما يفنى؟", "expect": "نسر بما يفنى ونفرح بالمنى"}
+{"document_id": "805", "query": "ما الشعر الذي قيل في أن الرزق لا يأتي بالحيلة؟", "expect": "ومن ظن أن الرزق يأتي بحيلة"}
+{"document_id": "805", "query": "ما الحديث الذي استشهد به عن شبه الولد بأبيه؟", "expect": "الولد سر أبيه"}
+{"document_id": "805", "query": "من أين أخذ المتنبي معنى الجرح الذي ينفر إذا كان البناء على فساد؟", "expect": "إذا ما الجرح رم على فساد"}
+{"document_id": "805", "query": "Which verse of al-Nabigha about notched swords is quoted in the book?", "expect": "ولا عيب فيهم غير أن سيوفهم"}
+{"document_id": "805", "query": "كيف وصف المتنبي ساق الفرس؟", "expect": "يصفه بدقة الساق وصلابته"}
+{"document_id": "805", "query": "هل كان المتنبي يطمح إلى أن يصبح ملكاً؟", "expect": "فان الرجل كان يتطلب الملك"}
+{"document_id": "805", "query": "شو البيتين اللي طلب سيف الدولة من المتنبي يجيزهم؟", "expect": "وأمره سيف الدولة بإجازة بيتين للعباس بن الأحنف"}
+{"document_id": "3087", "query": "من هي أم إينياس ومن أبوه؟", "expect": "حملت به الإلهة أفروديت من أنخيسيس"}
+{"document_id": "3087", "query": "من كان قائد الطرواديين الذين يعيشون في زيليا عند سفح جبل إيدا؟", "expect": "لهؤلاء كان بانداروس"}
+{"document_id": "3087", "query": "بماذا رد ابن كابانيوس على توبيخ أغاممنون لديوميديس؟", "expect": "نحن الذين اقتحمنا حصون ثيبة ذات الأبواب السبعة"}
+{"document_id": "3087", "query": "من كان سائس خيول أغاممنون؟", "expect": "وكان السائس هو يوروميدون"}
+{"document_id": "3087", "query": "ماذا خشي ديوميديس أن يقول عنه هيكتور أمام الطرواديين؟", "expect": "إن ابن توديوس هرب إلى سفنه راكضاً أمامي"}
+{"document_id": "3087", "query": "ماذا قال نيستور عن السور الذي بناه الإغريق حول سفنهم؟", "expect": "فالسور كله قد تهدم"}
+{"document_id": "3087", "query": "ماذا حدث لهيكتور عندما ضربه أياس بالحجر؟", "expect": "فارتخت ركبتا هيكتور"}
+{"document_id": "3087", "query": "كيف حمى الجنود أياس عندما انهمرت عليه الرماح؟", "expect": "وهم يرفعون تروسهم فوق كتفيه"}
+{"document_id": "3087", "query": "Who were the two heralds sent to stop the fight between Hector and Ajax?", "expect": "وهما إيدايوس وتالثوبيوس"}
+{"document_id": "3087", "query": "ليش كان أغاممنون يحكي وهو قاعد؟", "expect": "أغاممنون يتحدث جالساً بسبب إصابته"}
+{"document_id": "90167", "query": "Where was the King's collation prepared on the night of the ball?", "expect": "in the little chamber on the side of the church of St. Jean"}
+{"document_id": "90167", "query": "What did Milady threaten her persecutor with while she was held captive?", "expect": "I will denounce this palace of infamy"}
+{"document_id": "90167", "query": "What did Athos say about the Cardinal thinking the world belongs to him?", "expect": "this man fancies the world belongs to him"}
+{"document_id": "90167", "query": "How did Porthos describe the equipment of the Musketeers to the procurator's wife?", "expect": "the Musketeers are, as you know, picked soldiers"}
+{"document_id": "90167", "query": "What was the weather like on the night Milady planned her escape?", "expect": "The storm came on about ten o’clock"}
+{"document_id": "90167", "query": "How did Milady get through the port formalities so easily?", "expect": "Milady had, likewise, the best of passports- her beauty"}
+{"document_id": "90167", "query": "What did the Cardinal ask for after hearing the man was a duellist and a traitor?", "expect": "Give me paper, a pen, and some ink, then"}
+{"document_id": "90167", "query": "ماذا قال الملك عن ضرورة سماع الطرفين في شجار الحرس والفرسان؟", "expect": "a judge must hear both sides"}
+{"document_id": "90167", "query": "Why didn't the patrol bump into the ladder the fugitives were hanging from?", "expect": "Fortunately it is too short by six feet"}
+{"document_id": "90167", "query": "What did d'Artagnan ask of the frightened woman who trembled at a single word?", "expect": "be more generous- trust me"}
+{"document_id": "19", "query": "كيف يعرف الناسخ من المنسوخ؟", "expect": "وإنما يعرف الناسخ بالآخر من الأمرين"}
+{"document_id": "19", "query": "كيف يعرف الشافعي القياس؟", "expect": "حكم فيها حكم النازلة المحكوم فيها، إذا كانت في معناها"}
+{"document_id": "19", "query": "كم صلاة كتبها الله على عباده في حديث عبادة بن الصامت؟", "expect": "خمس صلوات كتبهن الله على خلقه"}
+{"document_id": "19", "query": "ما الذي يرده المشتري مع الشاة المصراة إذا ردها؟", "expect": "أن يرد فيما أخذ من لبن التصرية صاعاً من تمر"}
+{"document_id": "19", "query": "ما الحديث الذي رواه عروة عن عائشة في الخراج؟", "expect": "أن رسول الله قضى أن الخراج بالضمان"}
+{"document_id": "19", "query": "متى يقع الطلاق على من آلى من امرأته؟", "expect": "فإذا مضت أربعة أشهر لزمه الطلاق"}
+{"document_id": "19", "query": "هل تتحمل العاقلة ثمن العبد إذا قتله حر؟", "expect": "لا تعقل العاقلة ثمن العبد"}
+{"document_id": "19", "query": "اذكر مثالاً لآية عامة لا خصوص فيها", "expect": "فهذا عام لا خاص فيه"}
+{"document_id": "19", "query": "ما الذي نهى عنه النبي عند أكل التمر؟", "expect": "أن يقرن إذا أكل بين التمرتين"}
+{"document_id": "19", "query": "شو الفرق بين الاختلاف المذموم والاختلاف اللي فيه اجتهاد عند الشافعي؟", "expect": "فذم الاختلاف فيما جاءتهم به البينات"}

@@ -53,6 +53,9 @@ STOPWORDS = set(
         انني إنني اني إني انه إنه انها إنها ان أن إن لكن بل اذا إذا حتى ايضا أيضا
         فيه فيها منه منها عليه عليها له لها به بها الذي اللي شو ايش وش ولا الا إلا مش
         بهذا لهذا وهذا فهذا بهذه لهذه وهذه اسم الاسم اسمه سمي سميت يسمى تسمى
+        لمن لما عندما بينما يقال قيل بيقول بتقول يحكي بيحكي حكى عنده عندها عندهم وهو وهي وهم
+        ليش ليه وين امتى مين كيفاش علاش اللي يلي هاد هاذا هذي هيك كمان بس اي ايه
+        can could will should may might two one between among than then also just very
         what who whom whose how when where why which did does do is are was were be
         the a an of in on at about to and or with from by for into tell me say said
         write wrote describe book author this that these those he she it they his her

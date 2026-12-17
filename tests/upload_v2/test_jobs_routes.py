@@ -126,6 +126,11 @@ class _Base(unittest.TestCase):
         self._stack.enter_context(mock.patch.object(upload_jobs, "wake", self.wake))
         for p in self.jobs.patches():
             self._stack.enter_context(p)
+        from app.langchain.alwaraq_lib import book_prep
+
+        self.prep = mock.Mock(side_effect=lambda document_id, job_state=None: {
+            "state": "preparing" if job_state in ("queued", "running") else "no_book", "chunks": 0})
+        self._stack.enter_context(mock.patch.object(book_prep, "status", self.prep))
         app = FastAPI()
         app.include_router(upload_v2_routes.router)
         self.client = TestClient(app)
@@ -292,6 +297,8 @@ class StatusRouteTest(_Base):
         resp = self.client.get("/chromadb/v2/upload/status", params={"document_id": "91966"})
         self.assertEqual(resp.json()["job_id"], b["job_id"])
         self.assertEqual(resp.json()["state"], "queued")
+        self.assertEqual(resp.json()["preparation"]["state"], "preparing")
+        self.prep.assert_called_with("91966", "queued")
         self.assertNotIn(self.tmp, resp.text)
         self.assertNotIn("path", resp.text)
 
@@ -301,6 +308,26 @@ class StatusRouteTest(_Base):
         resp = self.client.get("/chromadb/v2/upload/status", params={"document_id": "1"})
         self.assertEqual(resp.status_code, 404)
         self.assertEqual(self.client.get("/chromadb/v2/upload/status").status_code, 400)
+        resp = self.client.get("/chromadb/v2/upload/status", params={"document_id": "../1"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_book_without_a_job_still_reports_its_preparation(self):
+        ready = {"state": "ready", "chunks": 295, "openai": {"chunks_done": 295, "complete": True}}
+        self.prep.side_effect = None
+        self.prep.return_value = ready
+        resp = self.client.get("/chromadb/v2/upload/status", params={"document_id": "2226"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertIsNone(body["job_id"])
+        self.assertIsNone(body["state"])
+        self.assertEqual((body["document_id"], body["preparation"]), ("2226", ready))
+
+    def test_preparation_error_does_not_hide_the_job(self):
+        a = self.post_files().json()
+        self.prep.side_effect = RuntimeError("db down")
+        resp = self.client.get("/chromadb/v2/upload/status", params={"job_id": a["job_id"]})
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsNone(resp.json()["preparation"])
 
 
 class PublicStatusTest(unittest.TestCase):
@@ -317,11 +344,17 @@ class PublicStatusTest(unittest.TestCase):
         }
         status = upload_jobs.public_status(job)
         self.assertEqual(list(status), ["job_id", "document_id", "title", "state", "step", "step_no", "steps",
-                                        "percent", "detail", "started_at", "elapsed_s", "report", "error"])
+                                        "percent", "detail", "started_at", "elapsed_s", "report", "error",
+                                        "openai_cost"])
         self.assertEqual(status["started_at"], "2026-12-14T15:06:01Z")
         self.assertEqual(status["elapsed_s"], 31)
         self.assertNotIn("/tmp", repr(status))
         self.assertNotIn("path", repr(status))
+
+    def test_openai_cost_comes_from_the_finished_report(self):
+        cost = {"tokens": 366411, "cost_usd": 0.0476}
+        self.assertEqual(upload_jobs.public_status({"report": {"openai_cost": cost}})["openai_cost"], cost)
+        self.assertIsNone(upload_jobs.public_status({"state": "running", "report": None})["openai_cost"])
 
     def test_queued_has_no_start(self):
         status = upload_jobs.public_status({"job_id": "u_1", "document_id": "1", "state": "queued"})
@@ -422,7 +455,7 @@ class JobsSqlTest(unittest.TestCase):
         self.assertEqual(params[1], 7)
         with mock.patch.object(db, "execute", return_value=1) as ex:
             upload_jobs.progress("u_1", "intake", 150)
-        self.assertEqual(ex.call_args.args[1][1:4], (1, 9, 100))
+        self.assertEqual(ex.call_args.args[1][1:4], (1, len(STEPS), 100))
 
     def test_update_whitelist_and_json(self):
         with mock.patch.object(db, "execute", return_value=1) as ex:

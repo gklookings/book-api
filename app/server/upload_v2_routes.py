@@ -181,12 +181,32 @@ async def upload(request: Request):
             await form.close()
 
 
+def _preparation(document_id: str, job_state: str | None) -> dict | None:
+    """book_prep.status, or None when it cannot be read (the job status is still returned)."""
+    from app.langchain.alwaraq_lib import book_prep
+
+    try:
+        return book_prep.status(document_id, job_state)
+    except Exception:
+        log.exception("could not read the preparation of book %s", document_id)
+        return None
+
+
 @router.get("/upload/status")
 async def upload_status(job_id: str | None = None, document_id: str | None = None):
+    """
+    The job's progress (by job_id, or the book's latest job by document_id), plus
+    `preparation`: the book's voice-search preparation as stored now (keywords,
+    windows, OpenAI pieces; state preparing | ready | partial | not_prepared | no_book).
+    A book never uploaded through v2 has no job: by document_id it still gets its
+    `preparation`, with the job fields empty.
+    """
     job_id = (job_id or "").strip()
     document_id = (document_id or "").strip()
     if not job_id and not document_id:
         return _error(400, "give job_id or document_id")
+    if document_id and not job_id and _clean_id(document_id) is None:
+        return _error(400, BAD_ID)
     try:
         await run_in_threadpool(upload_jobs.ensure_table)
         if job_id:
@@ -196,6 +216,15 @@ async def upload_status(job_id: str | None = None, document_id: str | None = Non
     except Exception:
         log.exception("could not read the upload status (job_id=%s, document_id=%s)", job_id, document_id)
         return _error(500, "could not read the upload status; try again")
-    if job is None:
+    if job is None and job_id:
         return _error(404, "no upload job found")
-    return upload_jobs.public_status(job)
+    if job is None:
+        preparation = await run_in_threadpool(_preparation, document_id, None)
+        if not preparation or preparation["state"] == "no_book":
+            return _error(404, "no upload job found")
+        status = {key: None for key in upload_jobs.public_status({})}
+        status.update({"document_id": document_id, "preparation": preparation})
+        return status
+    status = upload_jobs.public_status(job)
+    status["preparation"] = await run_in_threadpool(_preparation, str(job["document_id"]), job.get("state"))
+    return status

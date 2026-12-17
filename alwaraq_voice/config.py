@@ -89,6 +89,18 @@ KEYWORD_PHRASES = _int("ALWARAQ_VOICE_KEYWORD_PHRASES", 3)
 # more chunks than this (about the largest 1%: 0.6-2.3 s extra per question on
 # the 15-30k-chunk dictionaries). Book 94 (3,893 chunks) took ~175 ms.
 KEYWORD_MAX_CHUNKS = _int("ALWARAQ_VOICE_KEYWORD_MAX_CHUNKS", 5000)
+# OpenAI pieces (alwaraq_chunk_pieces, filled by the v2 upload: a "prepared" book).
+# For a book that has them, each question is also embedded with OpenAI (same
+# model and size as chunk_pieces.py: change both together) and that list joins
+# the merge. If OpenAI does not answer within PIECES_EMBED_TIMEOUT_S, the search
+# goes on without it. 0 weight = never used.
+PIECES_WEIGHT = _float("ALWARAQ_VOICE_PIECES_WEIGHT", 1.0)
+PIECES_MODEL = _get("ALWARAQ_PIECES_MODEL", "text-embedding-3-large")
+PIECES_DIMS = _int("ALWARAQ_PIECES_DIMS", 1024)
+PIECES_EMBED_TIMEOUT_S = _float("ALWARAQ_VOICE_PIECES_EMBED_TIMEOUT_S", 2.5)
+# How long "does this book have pieces?" is remembered (a book prepared while
+# the server runs is picked up after at most this long).
+PIECES_CACHE_S = _int("ALWARAQ_VOICE_PIECES_CACHE_S", 300)
 # Earlier user turns folded into the search text, so a follow-up such as
 # "and what happened to him after that?" still finds the right passages.
 SEARCH_PREVIOUS_TURNS = _int("ALWARAQ_VOICE_SEARCH_PREVIOUS_TURNS", 1)

@@ -10,6 +10,8 @@ can return too few rows.
 
 Why windows: `books` chunks are 512 tokens but the embedding model reads only
 the first 128, so a chunk vector says nothing about the rest of the chunk.
+A "prepared" book (v2 upload) also has OpenAI pieces (`alwaraq_chunk_pieces`):
+the question is then embedded with OpenAI too, and that list joins the merge.
 """
 
 import sys
@@ -82,6 +84,58 @@ def embed(text: str) -> list[float]:
     return [float(x) for x in _get_model().encode([text])[0]]
 
 
+# ── OpenAI pieces ("prepared" books) ──────────────────────────────────────────
+
+_openai_client = None
+_pool = None
+_pool_lock = threading.Lock()
+_has_pieces: dict[str, tuple[bool, float]] = {}
+
+
+def _openai():
+    global _openai_client
+    if _openai_client is None:
+        from openai import OpenAI
+
+        _openai_client = OpenAI(api_key=config.OPENAI_API_KEY, timeout=config.PIECES_EMBED_TIMEOUT_S, max_retries=0)
+    return _openai_client
+
+
+def _executor():
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="voice-openai-embed")
+    return _pool
+
+
+def embed_openai(text: str) -> list[float]:
+    """The question's vector for alwaraq_chunk_pieces (same model and size as chunk_pieces.py)."""
+    reply = _openai().embeddings.create(model=config.PIECES_MODEL, input=[text], dimensions=config.PIECES_DIMS)
+    return list(reply.data[0].embedding)
+
+
+def has_pieces(book_id: str) -> bool:
+    """Whether the book has OpenAI pieces; remembered for PIECES_CACHE_S. False on any error."""
+    now = time.monotonic()
+    cached = _has_pieces.get(book_id)
+    if cached and now - cached[1] < config.PIECES_CACHE_S:
+        return cached[0]
+    try:
+        found = db.fetch_one("SELECT 1 AS ok FROM alwaraq_chunk_pieces WHERE bookid = %s LIMIT 1", (book_id,)) is not None
+    except Exception:
+        found = False  # table missing or unreadable: search as before
+    _has_pieces[book_id] = (found, now)
+    return found
+
+
+def _pieces_wanted(book_id: str) -> bool:
+    return config.PIECES_WEIGHT > 0 and bool(config.OPENAI_API_KEY) and has_pieces(book_id)
+
+
 def _vector_literal(vector: list[float]) -> str:
     return "[" + ",".join(f"{x:.7g}" for x in vector) + "]"
 
@@ -101,7 +155,7 @@ _CHUNK_SQL = """
 _TEXT_SQL = "SELECT id, text_content FROM books WHERE id = ANY(%s)"
 
 
-def _hybrid_sql(patterns: list[tuple[str, str]]) -> str:
+def _hybrid_sql(patterns: list[tuple[str, str]], pieces: bool = False) -> str:
     """
     ONE statement (one round trip) returning, for one book, the candidates of
     each ranked list with their rank in it and the chunk's text:
@@ -110,11 +164,14 @@ def _hybrid_sql(patterns: list[tuple[str, str]]) -> str:
       c: chunk vectors (`books`), only when %(chunk)s is true or the book has no
          windows, so a book without windows is still searched by meaning;
       k: keyword hits (alwaraq_chunk_text), scored by IDF within the book: a term
-         found in most chunks counts for little, a rare one (a name) for a lot.
+         found in most chunks counts for little, a rare one (a name) for a lot;
+      p: with `pieces`, OpenAI vectors (alwaraq_chunk_pieces, %(pv)s): the best
+         piece of each chunk, for a "prepared" book.
     `patterns`: (regex operator, pattern) per search term; may be empty.
     The lists are merged in the statement by weighted reciprocal rank
     (sum of weight / (rrf + rank)), and only the best %(top)s chunks' text is
-    sent back. Windows of chunks that no longer exist in `books` are ignored.
+    sent back. Windows and pieces of chunks no longer in `books` are ignored.
+    The span returned is the best window's (120 tokens), else the best piece's.
     """
     keyword_ctes, keyword_hits = "", ""
     if patterns:
@@ -141,6 +198,23 @@ def _hybrid_sql(patterns: list[tuple[str, str]]) -> str:
             ORDER BY rk LIMIT %(n)s
         ),"""
         keyword_hits = "UNION ALL SELECT 'k', id, rk, NULL, NULL FROM ktop"
+    piece_ctes, piece_hits = "", ""
+    if pieces:
+        piece_ctes = """
+        pc AS MATERIALIZED (
+            SELECT p.chunk_id, p.start_char, p.end_char, p.embedding <=> %(pv)s::vector AS dist
+            FROM alwaraq_chunk_pieces p JOIN books b ON b.id = p.chunk_id
+            WHERE p.bookid = %(b)s
+        ),
+        pbest AS (
+            SELECT DISTINCT ON (chunk_id) chunk_id, start_char, end_char, dist
+            FROM pc ORDER BY chunk_id, dist
+        ),
+        ptop AS (
+            SELECT chunk_id AS id, start_char, end_char, row_number() OVER (ORDER BY dist) AS rk
+            FROM pbest ORDER BY rk LIMIT %(n)s
+        ),"""
+        piece_hits = "UNION ALL SELECT 'p', id, rk, start_char, end_char FROM ptop"
     return f"""
         WITH w AS MATERIALIZED (
             -- Only windows of chunks that still exist: after a re-upload, stale
@@ -162,20 +236,23 @@ def _hybrid_sql(patterns: list[tuple[str, str]]) -> str:
             FROM books
             WHERE bookid = %(b)s AND (%(chunk)s OR NOT EXISTS (SELECT 1 FROM wtop))
         ),
-        ctop AS (SELECT id, row_number() OVER (ORDER BY dist) AS rk FROM c ORDER BY rk LIMIT %(n)s),{keyword_ctes}
+        ctop AS (SELECT id, row_number() OVER (ORDER BY dist) AS rk FROM c ORDER BY rk LIMIT %(n)s),{keyword_ctes}{piece_ctes}
         hits AS (
             SELECT 'w' AS src, id, rk, start_char, end_char FROM wtop
             UNION ALL SELECT 'c', id, rk, NULL, NULL FROM ctop
             {keyword_hits}
+            {piece_hits}
         ),
         fused AS (
             SELECT h.id,
                    json_object_agg(h.src, h.rk) AS ranks,
                    SUM(CASE h.src WHEN 'w' THEN %(ww)s
                                   WHEN 'k' THEN %(wk)s
+                                  WHEN 'p' THEN %(wp)s
                                   ELSE CASE WHEN EXISTS (SELECT 1 FROM wtop) THEN %(wc)s ELSE 1.0 END
                        END / (%(rrf)s + h.rk)) AS score,
-                   MAX(h.start_char) AS start_char, MAX(h.end_char) AS end_char
+                   COALESCE(MAX(h.start_char) FILTER (WHERE h.src = 'w'), MAX(h.start_char)) AS start_char,
+                   COALESCE(MAX(h.end_char) FILTER (WHERE h.src = 'w'), MAX(h.end_char)) AS end_char
             FROM hits h
             GROUP BY h.id
         ),
@@ -187,12 +264,14 @@ def _hybrid_sql(patterns: list[tuple[str, str]]) -> str:
     """
 
 
-def candidates(book_id: str, vector: str, query: str, n: int, top: int) -> list[dict] | None:
+def candidates(book_id: str, vector: str, query: str, n: int, top: int,
+               piece_vector: str | None = None) -> list[dict] | None:
     """
     The `top` chunks of the hybrid search (see _hybrid_sql), best first: id,
-    `ranks` in each list ({"w": 3, "k": 1}), fused `score`, the best window's
-    span, the text and `has_windows`. None when the windows or keyword tables
-    do not exist.
+    `ranks` in each list ({"w": 3, "k": 1, "p": 2}), fused `score`, the best
+    window's span, the text and `has_windows`. `piece_vector`: the question's
+    OpenAI vector, for a book with pieces. None when the windows or keyword
+    tables do not exist.
     """
     terms = arabic_terms.question_terms(query, config.KEYWORD_MAX_TERMS) if config.KEYWORD_WEIGHT > 0 else []
     patterns = [("~*" if arabic_terms.is_cased(t) else "~", arabic_terms.pattern(t)) for t in terms]
@@ -202,12 +281,15 @@ def candidates(book_id: str, vector: str, query: str, n: int, top: int) -> list[
         "v": vector, "b": book_id, "n": n, "top": top,
         "chunk": config.CHUNK_VECTOR_WEIGHT > 0,
         "ww": config.WINDOW_WEIGHT, "wc": config.CHUNK_VECTOR_WEIGHT, "wk": config.KEYWORD_WEIGHT,
+        "wp": config.PIECES_WEIGHT, "pv": piece_vector,
         "rrf": config.RRF_K, "kmax": config.KEYWORD_MAX_CHUNKS,
     }
     params.update({f"p{i}": p for i, (_, p) in enumerate(patterns)})
     try:
-        return db.fetch_all(_hybrid_sql(patterns), params)
+        return db.fetch_all(_hybrid_sql(patterns, pieces=piece_vector is not None), params)
     except pg_errors.UndefinedTable:
+        if piece_vector is not None:  # pieces table missing (migration 013 not applied): search without it
+            return candidates(book_id, vector, query, n, top)
         return None
 
 
@@ -244,19 +326,29 @@ def _old_search(book_id: str, vector: str, k: int) -> list[Passage]:
 def search(book_id: str, query: str, top_k: int | None = None, *, clip_text: bool = True) -> list[Passage]:
     """
     The `top_k` passages of `book_id` that best answer `query`: window vectors
-    (the whole chunk) and keyword hits, merged by reciprocal rank. A book with
-    no windows is searched with its chunk vectors instead.
+    (the whole chunk), keyword hits and, for a prepared book, OpenAI pieces,
+    merged by reciprocal rank. A book with no windows is searched with its
+    chunk vectors instead.
     """
     query = (query or "").strip()
     if not query:
         return []
     k = top_k or config.TOP_K
     started = time.perf_counter()
+    # A prepared book: the OpenAI vector is fetched while the local model runs.
+    remote = _executor().submit(embed_openai, query) if _pieces_wanted(book_id) else None
     vector = _vector_literal(embed(query))
+    piece_vector = None
+    if remote is not None:
+        try:
+            piece_vector = _vector_literal(remote.result(timeout=config.PIECES_EMBED_TIMEOUT_S))
+        except Exception as e:  # slow or failing OpenAI: the search goes on without the pieces
+            logger.warning(f"[alwaraq-voice] search {book_id}: OpenAI question embedding failed "
+                           f"({type(e).__name__}); searching without pieces")
     embedded = time.perf_counter()
 
     # A few spare rows: a chunk with empty text is skipped.
-    rows = candidates(book_id, vector, query, max(config.SEARCH_CANDIDATES, k), k + 2)
+    rows = candidates(book_id, vector, query, max(config.SEARCH_CANDIDATES, k), k + 2, piece_vector)
     if rows is None:
         logger.warning(f"[alwaraq-voice] search {book_id}: hybrid tables missing, chunk vectors only")
         return _old_search(book_id, vector, k)
@@ -278,6 +370,7 @@ def search(book_id: str, query: str, top_k: int | None = None, *, clip_text: boo
         f"db {1000 * (time.perf_counter() - embedded):.0f} ms, "
         f"top ranks {[r['ranks'] for r in rows[:k]]}"
         + ("" if has_windows else " (no windows: chunk vectors)")
+        + (" +pieces" if piece_vector else "")
     )
     return passages
 

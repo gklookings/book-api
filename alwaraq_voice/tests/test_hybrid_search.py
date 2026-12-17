@@ -9,6 +9,12 @@ from psycopg2 import errors as pg_errors  # noqa: E402
 from alwaraq_voice import book_search, config  # noqa: E402
 from voice_core import arabic_terms  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def _no_pieces(monkeypatch):
+    """These tests are about books without OpenAI pieces (see test_pieces_search.py)."""
+    monkeypatch.setattr(book_search, "has_pieces", lambda book_id: False)
+
+
 PROVERB_Q = "هناك مثل في الكتاب معناه أنني أفضل أن يأكل الطير صديقي على أن أراه في القبر، ما هو هذا المثل؟"
 
 

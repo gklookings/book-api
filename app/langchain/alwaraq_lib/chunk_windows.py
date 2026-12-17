@@ -9,9 +9,10 @@ embedded with the SAME model as `books` (queries need no new embedding).
 The rows go to `alwaraq_chunk_windows` (migrations/012); searches take the best
 window per chunk and return the chunk.
 
-Building is per book, in one transaction. Chunks that already have windows keep
-them, so a rerun (or a backfill stopped half way) only embeds what is missing;
-after a re-upload, windows of unchanged text are copied to the new chunk ids.
+Building is per book. Chunks that already have windows keep them, so a rerun
+(or a build stopped half way) only embeds what is missing; after a re-upload,
+windows of unchanged text are copied to the new chunk ids. build_vectors is
+shared with the OpenAI pieces (chunk_pieces.py), which use the same layout.
 `books` is only read.
 """
 
@@ -32,6 +33,8 @@ WINDOW_TOKENS = 120
 STRIDE_TOKENS = 60
 ENCODE_BATCH = 64
 INSERT_PAGE = 500
+WRITE_BATCH = 1024  # vectors embedded, then saved and committed, per round
+TABLE = "alwaraq_chunk_windows"
 
 
 def window_spans(
@@ -70,26 +73,26 @@ def _md5(text: str) -> str:
     return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 
-def snapshot(document_id: str) -> dict[str, int]:
+def snapshot(document_id: str, table: str = TABLE) -> dict[str, int]:
     """
-    {md5 of chunk text: chunk id} for the book's chunks that HAVE windows. Taken
-    before a re-upload replaces the chunks, so build_book can copy the windows of
-    unchanged text instead of embedding them again. Empty when the book has none.
+    {md5 of chunk text: chunk id} for the book's chunks that HAVE rows in
+    `table`. Taken before a re-upload replaces the chunks, so build_book can copy
+    the vectors of unchanged text instead of embedding them again.
     """
     rows = _safe_fetch(
-        """
+        f"""
         SELECT b.id, md5(b.text_content) AS h
         FROM books b
         WHERE b.bookid = %s
-          AND EXISTS (SELECT 1 FROM alwaraq_chunk_windows w WHERE w.chunk_id = b.id)
+          AND EXISTS (SELECT 1 FROM {table} w WHERE w.chunk_id = b.id)
         """,
         (document_id,),
     )
     return {r["h"]: r["id"] for r in rows}
 
 
-def has_windows(document_id: str) -> bool:
-    return bool(_safe_fetch("SELECT 1 AS ok FROM alwaraq_chunk_windows WHERE bookid = %s LIMIT 1", (document_id,)))
+def has_windows(document_id: str, table: str = TABLE) -> bool:
+    return bool(_safe_fetch(f"SELECT 1 AS ok FROM {table} WHERE bookid = %s LIMIT 1", (document_id,)))
 
 
 def _read(sql: str, params) -> list[dict]:
@@ -127,16 +130,53 @@ def build_book(
     reuse_by_hash: dict[str, int] | None = None,
     force: bool = False,
     encode=None,
+    on_plan=None,
 ) -> dict:
     """
-    Make the book's windows match its current chunks, in one transaction.
+    Make the book's windows match its current chunks (see build_vectors).
+    `encode(texts) -> vectors` lets a caller pace and report progress (the upload job).
+    """
+    tokenizer = []  # loaded on first use: nothing to embed, no model
 
-    A chunk keeps its windows when it already has them (same chunk id = same
-    text), or gets a copy of the windows of an old chunk with the same text
+    def cut(text: str):
+        if not tokenizer:
+            tokenizer.append(_model().tokenizer)
+        return chunk_windows(text, tokenizer[0])
+
+    return build_vectors(document_id, TABLE, cut, encode or _default_encode, dry_run=dry_run, log=log,
+                         reuse_by_hash=reuse_by_hash, force=force, label="windows", on_plan=on_plan)
+
+
+def build_vectors(
+    document_id: str,
+    table: str,
+    cut,
+    encode,
+    *,
+    dry_run: bool = False,
+    log=print,
+    reuse_by_hash: dict[str, int] | None = None,
+    force: bool = False,
+    label: str = "windows",
+    batch: int = WRITE_BATCH,
+    on_plan=None,
+) -> dict:
+    """
+    Make the book's rows in `table` (alwaraq_chunk_windows or _pieces) match its
+    current chunks.
+
+    A chunk keeps its rows when it already has them (same chunk id = same text),
+    or gets a copy of the rows of an old chunk with the same text
     (`reuse_by_hash`, from snapshot() before a re-upload); only the rest are cut
-    and embedded. Windows of chunks no longer in the book are removed.
-    `force` re-embeds every chunk. `encode(texts) -> vectors` lets a caller
-    batch, pace and report progress (the upload job). With dry_run, nothing is written.
+    (`cut(text) -> [(start, end, text)]`) and embedded (`encode(texts) -> vectors`).
+    Rows of chunks no longer in the book are removed.
+
+    Copies and removals are one transaction. New vectors are then embedded and
+    saved `batch` texts at a time, each batch committed: a run stopped half way
+    keeps what it finished, and the next run embeds only the rest.
+    `force` re-embeds every chunk. With dry_run, vectors are embedded but nothing is written
+    (chunk_pieces passes an encode that calls nothing, so a dry run costs nothing).
+    `on_plan(n)` is told how many vectors will be embedded, before the first one.
     """
     started = time.time()
     chunks = _read(
@@ -147,9 +187,7 @@ def build_book(
         return {"document_id": document_id, "status": "no_chunks"}
 
     have = set() if force else {
-        r["chunk_id"] for r in _safe_fetch(
-            "SELECT DISTINCT chunk_id FROM alwaraq_chunk_windows WHERE bookid = %s", (document_id,)
-        )
+        r["chunk_id"] for r in _safe_fetch(f"SELECT DISTINCT chunk_id FROM {table} WHERE bookid = %s", (document_id,))
     }
     reuse_by_hash = {} if force else (reuse_by_hash or {})
     keep, copy, todo = [], [], []  # chunk ids kept as they are; (new id, old id) copied; chunks to embed
@@ -162,17 +200,14 @@ def build_book(
         else:
             todo.append(c)
 
-    rows = []  # (chunk_id, window_no, start, end, text)
-    model = _model() if todo else None  # nothing to embed: no need to load the model
+    rows = []  # (chunk_id, no, start, end, text)
     for c in todo:
-        for no, (a, b, text) in enumerate(chunk_windows(c["text_content"], model.tokenizer)):
+        for no, (a, b, text) in enumerate(cut(c["text_content"])):
             rows.append((c["id"], no, a, b, text))
-    log(f"[windows] book {document_id}: {len(chunks)} chunks ({len(keep)} kept, {len(copy)} copied, "
-        f"{len(todo)} to embed -> {len(rows)} windows)")
-
-    t = time.time()
-    vectors = (encode or _default_encode)([r[4] for r in rows]) if rows else []
-    embed_s = time.time() - t
+    log(f"[{label}] book {document_id}: {len(chunks)} chunks ({len(keep)} kept, {len(copy)} copied, "
+        f"{len(todo)} to embed -> {len(rows)} {label})")
+    if on_plan:
+        on_plan(len(rows))
 
     result = {
         "document_id": document_id,
@@ -181,50 +216,75 @@ def build_book(
         "kept": len(keep),
         "copied": len(copy),
         "embedded_chunks": len(todo),
-        "windows_embedded": len(rows),
-        "embed_seconds": round(embed_s, 1),
+        f"{label}_embedded": len(rows),
     }
-    if not dry_run:
+    if dry_run:  # embedded (to time it), nothing written
+        t = time.time()
+        encode([r[4] for r in rows]) if rows else None
+        result["embed_seconds"] = round(time.time() - t, 1)
+        result["seconds"] = round(time.time() - started, 1)
+        return result
+
+    live = keep + [new for new, _ in copy]
+    with db.get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = 0")
+            if copy:
+                cur.execute(
+                    f"""
+                    INSERT INTO {table} (chunk_id, bookid, window_no, start_char, end_char, embedding)
+                    SELECT m.new_id, %s, w.window_no, w.start_char, w.end_char, w.embedding
+                    FROM unnest(%s::bigint[], %s::bigint[]) AS m(new_id, old_id)
+                    JOIN {table} w ON w.chunk_id = m.old_id
+                    """,
+                    (document_id, [n for n, _ in copy], [o for _, o in copy]),
+                )
+            # Everything of this book that is not a kept or just-copied chunk's: old
+            # chunks' rows, and (with force) the rows being re-embedded.
+            cur.execute(f"DELETE FROM {table} WHERE bookid = %s AND NOT (chunk_id = ANY(%s::bigint[]))",
+                        (document_id, live))
+            result["removed"] = cur.rowcount
+
+    embed_s = 0.0
+    for k in range(0, len(rows), batch):
+        part = rows[k:k + batch]
+        t = time.time()
+        vectors = encode([r[4] for r in part])
+        embed_s += time.time() - t
         values = [
             (chunk_id, document_id, no, a, b, db.to_vector_literal(v))
-            for (chunk_id, no, a, b, _), v in zip(rows, vectors)
+            for (chunk_id, no, a, b, _), v in zip(part, vectors)
         ]
-        live = keep + [new for new, _ in copy]
         with db.get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute("SET LOCAL statement_timeout = 0")
-                if copy:
-                    cur.execute(
-                        """
-                        INSERT INTO alwaraq_chunk_windows
-                            (chunk_id, bookid, window_no, start_char, end_char, embedding)
-                        SELECT m.new_id, %s, w.window_no, w.start_char, w.end_char, w.embedding
-                        FROM unnest(%s::bigint[], %s::bigint[]) AS m(new_id, old_id)
-                        JOIN alwaraq_chunk_windows w ON w.chunk_id = m.old_id
-                        """,
-                        (document_id, [n for n, _ in copy], [o for _, o in copy]),
-                    )
-                # Everything of this book that is not a kept or just-copied chunk's: old
-                # chunks' windows, and (with force) the windows being re-embedded.
-                cur.execute(
-                    "DELETE FROM alwaraq_chunk_windows WHERE bookid = %s AND NOT (chunk_id = ANY(%s::bigint[]))",
-                    (document_id, live),
-                )
-                result["removed"] = cur.rowcount
                 psycopg2.extras.execute_values(
                     cur,
-                    """
-                    INSERT INTO alwaraq_chunk_windows
-                        (chunk_id, bookid, window_no, start_char, end_char, embedding)
+                    f"""
+                    INSERT INTO {table} (chunk_id, bookid, window_no, start_char, end_char, embedding)
                     VALUES %s
+                    ON CONFLICT (chunk_id, window_no) DO NOTHING
                     """,
                     values,
                     template="(%s, %s, %s, %s, %s, %s::vector)",
                     page_size=INSERT_PAGE,
                 )
+    result["embed_seconds"] = round(embed_s, 1)
     result["seconds"] = round(time.time() - started, 1)
-    log(f"[windows] {result}")
+    log(f"[{label}] {result}")
     return result
+
+
+def coverage(document_id: str, table: str = TABLE) -> int:
+    """How many of the book's live chunks have rows in `table` (0 when the table is missing)."""
+    rows = _safe_fetch(
+        f"""
+        SELECT COUNT(*) AS n FROM books b
+        WHERE b.bookid = %s AND EXISTS (SELECT 1 FROM {table} w WHERE w.chunk_id = b.id)
+        """,
+        (document_id,),
+    )
+    return int(rows[0]["n"]) if rows else 0
 
 
 def status(document_id: str) -> dict:

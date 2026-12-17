@@ -90,7 +90,9 @@ The search therefore combines, in one database round trip:
 - **Windows** (`alwaraq_chunk_windows`, [migrations/012](../migrations/012_alwaraq_chunk_windows.sql)): overlapping 120-token windows of every chunk (every 60 tokens, about 8 per chunk), embedded with the same model. A chunk scores by its best window. When a chunk is longer than `ALWARAQ_VOICE_PASSAGE_MAX_CHARS`, the passage is cut around that window.
 - **Keywords** (`alwaraq_chunk_text`, the chat's keyword index): the question's content words, without question words, «ال» or attached pronouns. A three-letter stem also matches its plurals (قبر → قبور، مقابر), and up to three pairs of adjacent words are searched as phrases, which is what singles out a name such as «وادي موسى» in a book where each word is common ([voice_core/arabic_terms.py](../voice_core/arabic_terms.py)). A term is weighted by how rare it is in the book. Keyword matching reads every chunk of the book, so books with more than `ALWARAQ_VOICE_KEYWORD_MAX_CHUNKS` (5,000) chunks skip it: on the 15,000–30,000-chunk dictionaries it added 0.6–2.3 s per question.
 
-The two lists are merged by weighted reciprocal rank. A book with no windows yet is searched with its chunk vectors and keywords. The chunk vectors are left out when windows exist (`ALWARAQ_VOICE_CHUNK_VECTOR_WEIGHT=0`). On 2226, giving them weight 0.5 moved the proverb questions down to ranks 3–18, and weight 1.0 dropped the score from 18 to 12 of 22 questions in the top 4.
+- **OpenAI pieces** (`alwaraq_chunk_pieces`, [migrations/013](../migrations/013_alwaraq_chunk_pieces.sql)), for a *prepared* book only: 250-token pieces of every chunk (every 200 tokens, about 3 per chunk), embedded once with OpenAI `text-embedding-3-large` at 1,024 dimensions. For such a book the question is also embedded with OpenAI, at the same time as the local model runs. This list catches paraphrases, synonyms and questions in another language than the book's. If OpenAI takes longer than `ALWARAQ_VOICE_PIECES_EMBED_TIMEOUT_S` (2.5 s) or fails, the search goes on without it.
+
+The lists are merged by weighted reciprocal rank. A book with no windows yet is searched with its chunk vectors and keywords. The chunk vectors are left out when windows exist (`ALWARAQ_VOICE_CHUNK_VECTOR_WEIGHT=0`). On 2226, giving them weight 0.5 moved the proverb questions down to ranks 3–18, and weight 1.0 dropped the score from 18 to 12 of 22 questions in the top 4.
 
 Build a book's windows (local model, no OpenAI calls). Chunks that already have windows are skipped, so a stopped run can simply be started again; `--force` re-embeds everything:
 
@@ -98,7 +100,42 @@ Build a book's windows (local model, no OpenAI calls). Chunks that already have 
 venv/bin/python -m scripts.alwaraq_build_windows 2226 [more ids] [--dry-run] [--force]
 ```
 
-A v2 re-upload rebuilds the windows of a book that had them (`ALWARAQ_UPLOAD_WINDOWS`: `existing` by default, `all` to build them for every upload, `off`). Chunks whose text did not change get their old windows copied instead of embedded again. Until the rebuild finishes, or if it fails (a warning in the upload report), the book is searched with its chunk vectors: windows of chunks that no longer exist are ignored.
+### Preparing books (v2 upload)
+
+Every v2 upload (`POST /chromadb/v2/upload`) prepares the book for this search: a new book, a re-upload, and a re-upload whose text did not change (state `unchanged`) all go through the step `prepare` (step 9 of 10, after `write`). It builds the OpenAI pieces first (seconds to a few minutes), then the windows (the long part on the server's single core: about 8 windows per chunk). Text that already has vectors is never embedded or paid for again: chunks keep theirs, and after a re-upload unchanged text gets a copy of its old ones. Vectors are saved in batches, so a run that stops keeps what it finished and the next upload does only the rest. A failed part is a warning in the report (`report.prepare`); the book is then searched with what it has.
+
+Switches: `ALWARAQ_UPLOAD_PIECES` and `ALWARAQ_UPLOAD_WINDOWS`, each `all` (default), `existing` (only books that already had it) or `off`. The pieces also need `OPENAI_API_KEY`. A dry run (`dry_run=true`) calls nothing and reports the OpenAI cost in `report.prepare_estimate`.
+
+`GET /chromadb/v2/upload/status?job_id=…` or `?document_id=…` returns the job, plus `preparation`, read live from the database:
+
+```json
+"preparation": {
+  "state": "ready",
+  "chunks": 295,
+  "keywords": {"chunks_done": 295, "percent": 100.0, "complete": true},
+  "windows":  {"chunks_done": 295, "percent": 100.0, "complete": true},
+  "openai":   {"chunks_done": 295, "percent": 100.0, "complete": true, "model": "text-embedding-3-large:1024"}
+}
+```
+
+When the job finishes, the same response carries what it spent on OpenAI (counted from OpenAI's own replies; for a dry run, the estimate with `"estimate": true`):
+
+```json
+"openai_cost": {"tokens": 366411, "cost_usd": 0.0476, "pieces_embedded": 883, "chunks_reused": 0,
+                "status": "done", "model": "text-embedding-3-large:1024"}
+```
+
+A re-upload pays only for changed text (`chunks_reused` counts the rest); a re-upload of an already prepared book costs $0.
+
+`preparation.state` is `preparing` (a job for the book is queued or running), `ready`, `partial`, `not_prepared` or `no_book`. A book that was never uploaded through v2 has no job: `?document_id=` still returns its `preparation`, with the job fields empty.
+
+Cost of the OpenAI part: about 1,230 tokens per chunk (each piece is sent whole, so the overlaps are paid twice), at $0.13 per million tokens: about $0.05 for a 300-chunk book and $0.61 for book 94 (3,893 chunks). Each question adds a few tokens. From the command line:
+
+```bash
+venv/bin/python -m scripts.alwaraq_build_windows 2226 --pieces --estimate   # cost only, no calls
+venv/bin/python -m scripts.alwaraq_build_windows 2226 --pieces              # spends tokens
+venv/bin/python -m scripts.alwaraq_build_windows 2226 --status
+```
 
 Check retrieval with no LLM (the rank of the passage that holds each answer, old search and new):
 
@@ -106,10 +143,22 @@ Check retrieval with no LLM (the rank of the passage that holds each answer, old
 venv/bin/python -m scripts.alwaraq_voice_search_eval scripts/alwaraq_voice_search_golden.jsonl
 ```
 
-| Book | Chunks / windows | In the top 4: old search | new | Database time (warm) |
-|---|---|---|---|---|
-| 2226 في صحراء ليبيا | 295 / 2,354 | 4/22 | **19/22** | ~30 ms |
-| 94 معجم البلدان | 3,893 / 31,137 | 0/12 | **5/12** (most others at ranks 5–33) | ~470–720 ms |
+Seven books, 86 questions (MSA, dialect and English, some vague), the right passage among the 4 the bot reads:
+
+| Book | Chunks / windows | Questions | Old search | New | New, top 6 | New, top 10 |
+|---|---|---|---|---|---|---|
+| 2226 في صحراء ليبيا (travel) | 295 / 2,354 | 22 | 4 | **19** | 20 | 21 |
+| 94 معجم البلدان (place dictionary) | 3,893 / 31,137 | 12 | 0 | **5** | 7 | 7 |
+| 12 مجمع الأمثال (proverbs) | 864 / 6,905 | 12 | 1 | **4** | 7 | 9 |
+| 805 أخبار المتنبي (poetry, criticism) | 290 / 2,316 | 10 | 1 | **5** | 5 | 6 |
+| 3087 الإلياذة (translated epic) | 579 / 4,630 | 10 | 1 | **6** | 6 | 7 |
+| 90167 The Three Musketeers (English) | 702 / 5,613 | 10 | 2 | **7** | 7 | 7 |
+| 19 الرسالة (legal theory) | 166 / 1,327 | 10 | 1 | **8** | 8 | 8 |
+| **Total** | | **86** | **10** | **54** | **60** | **65** |
+
+Two questions did better with the old search (their answer is at the very start of a chunk); giving the chunk vectors weight 0.25 to recover them lowered the total from 54 to 52. Of the 9 questions still not in the top 50, the embedding model itself does not connect the question with the passage (the right chunk's best window ranks 38th–269th): a paraphrased idiom, English questions about an Arabic book (3 of the 9), or different words for the same thing. Windows cannot fix those; a second search in the book's own words or a reranker would.
+
+Database time per question, warm cache: about 30 ms for 2226 and 470–720 ms for 94.
 
 Building took 40 s for 2226 and 8.5 min for 94 on a laptop (about 60 windows/s). The database time grows with the book's size: for 94 about 265 ms comparing the question with 31,137 windows and 175 ms of keyword matching. Book 94 is a dictionary of places, with several short entries per chunk, which is harder than a narrative book. Windows are not yet suited to the largest books (15,000–30,000 chunks, 120,000–240,000 windows): the comparison alone would take 1–2 s per question.
 

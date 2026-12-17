@@ -35,10 +35,7 @@ EMBED_BATCH = int(os.getenv("ALWARAQ_UPLOAD_EMBED_BATCH", "16"))
 EMBED_PAUSE_S = float(os.getenv("ALWARAQ_UPLOAD_EMBED_PAUSE_S", "0.02"))  # lets waiting chat requests in
 EMBED_TORCH_THREADS = int(os.getenv("ALWARAQ_UPLOAD_EMBED_THREADS", "1"))  # §6.2: leave a core for chat
 QUICK_FAILURE_S = 30  # a worker that breaks this soon after starting is retried once
-# Window embeddings (alwaraq_chunk_windows, chunk_windows.py) after the chunks are saved:
-#   existing (default): only for a book that already had windows, so a re-upload keeps them;
-#   all: for every uploaded book; off: never (a book's old windows are then ignored by search).
-UPLOAD_WINDOWS = os.getenv("ALWARAQ_UPLOAD_WINDOWS", "existing").strip().lower()
+# Windows and OpenAI pieces after the chunks are saved: book_prep.py (ALWARAQ_UPLOAD_WINDOWS / _PIECES).
 
 INSERT_BATCH = 500
 REUSE_FETCH_BATCH = 500
@@ -47,8 +44,9 @@ SELF_CHECK_PASS = 0.9
 WRITE_TIMEOUT_MS = 900_000
 
 # Share of the progress bar for each step (sums to 100).
-_STEP_WEIGHT = {"intake": 2, "alwaraq_text": 12, "files": 12, "compare": 10, "merge": 3, "chunk": 5,
-                "embed": 40, "write": 11, "check": 5}
+# "prepare" embeds ~8 windows per chunk on one core: the longest step of a new book.
+_STEP_WEIGHT = {"intake": 2, "alwaraq_text": 8, "files": 8, "compare": 6, "merge": 2, "chunk": 4,
+                "embed": 15, "write": 6, "prepare": 46, "check": 3}
 _STEP_START = {}
 _acc = 0
 for _s in STEPS:
@@ -446,48 +444,121 @@ def _after_write(document_id: str, warnings: list[str]) -> dict:
     return done
 
 
-def _windows_before(document_id: str, warnings: list[str]) -> tuple[bool, dict[str, int]]:
-    """Before the write: does the book have windows, and which chunk text has them (for reuse)."""
-    if UPLOAD_WINDOWS not in ("existing", "all"):
-        return False, {}
-    from app.langchain.alwaraq_lib import chunk_windows
+def _prep_before(document_id: str, warnings: list[str]) -> dict:
+    """Before the write: which chunk text already has windows / OpenAI pieces (book_prep.snapshot)."""
+    from app.langchain.alwaraq_lib import book_prep
 
     try:
-        return chunk_windows.has_windows(document_id), chunk_windows.snapshot(document_id)
+        book_prep.ensure_tables()
+        return book_prep.snapshot(document_id)
     except Exception as e:
-        warnings.append(f"windows snapshot failed: {type(e).__name__}: {e}"[:300])
-        return False, {}
+        warnings.append(f"preparation snapshot failed: {type(e).__name__}: {e}"[:300])
+        return {}
 
 
-def _rebuild_windows(document_id: str, had: bool, reuse: dict[str, int], progress: _Progress,
-                     warnings: list[str]) -> dict:
+def _prepare_book(document_id: str, before: dict, progress: _Progress, warnings: list[str]) -> dict:
     """
-    After the write: bring the book's windows in line with its new chunks. Unchanged text keeps its
-    windows (copied to the new chunk ids); the rest is embedded like the chunks: one core, in
-    batches, with pauses. A failure is a warning: the book is then searched by its chunk vectors.
+    Step "prepare": bring the book's OpenAI pieces, then its windows, in line with
+    its chunks. Unchanged text keeps (or gets a copy of) its vectors; only the
+    rest is embedded. Windows run like the chunk embedding: one core, in batches,
+    with pauses. A failed part is a warning: the voice search then uses what the
+    book has (chunk vectors and keywords at least).
     """
-    if UPLOAD_WINDOWS == "off" or (UPLOAD_WINDOWS == "existing" and not had):
-        return {"status": "skipped", "policy": UPLOAD_WINDOWS}
-    from app.langchain.alwaraq_lib import chunk_windows
+    from app.langchain.alwaraq_lib import book_prep, chunk_pieces, chunk_windows
 
-    def encode(texts: list[str]):
-        model = chunk_windows._model()
-        out = []
-        with _one_torch_thread():
-            for k in range(0, len(texts), EMBED_BATCH):
-                out.extend(model.encode(texts[k:k + EMBED_BATCH], batch_size=EMBED_BATCH))
-                done = min(k + EMBED_BATCH, len(texts))
-                progress("write", 0.7 + 0.3 * done / len(texts), f"embedding search windows {done:,}/{len(texts):,}")
-                if EMBED_PAUSE_S:
-                    time.sleep(EMBED_PAUSE_S)
-        return out
-
+    out = {}
     try:
-        progress("write", 0.7, "updating the search windows", force=True)
-        return chunk_windows.build_book(document_id, log=log.info, reuse_by_hash=reuse, encode=encode)
+        book_prep.ensure_tables()
     except Exception as e:
-        warnings.append(f"windows step failed: {type(e).__name__}: {e}"[:300])
+        warnings.append(f"prepare step failed: {type(e).__name__}: {e}"[:300])
         return {"status": "failed"}
+
+    # OpenAI first: quick (seconds to a few minutes), and the bigger gain.
+    span = {"openai": (0.0, 0.2), "windows": (0.2, 1.0)}
+    for part in ("openai", "windows"):
+        info = before.get(part) or {}
+        run, why = book_prep.wanted(part, bool(info.get("had")))
+        if not run:
+            out[part] = {"status": "skipped", "reason": why}
+            continue
+        lo, hi = span[part]
+        name = "OpenAI pieces" if part == "openai" else "search windows"
+        progress("prepare", lo, f"preparing {name}", force=True)
+        embedded = [0]
+        total = [0]
+
+        embedder = None
+        if part == "openai":
+            def encode(texts):
+                nonlocal embedder
+                embedder = embedder or chunk_pieces.OpenAIEmbedder()  # only when there is text to embed
+                vectors = embedder(texts)
+                embedded[0] += len(texts)
+                progress("prepare", lo + (hi - lo) * embedded[0] / max(total[0], 1),
+                         f"OpenAI pieces {embedded[0]:,}/{total[0]:,}")
+                return vectors
+        else:
+            def encode(texts):
+                model = chunk_windows._model()
+                vectors = []
+                with _one_torch_thread():
+                    for k in range(0, len(texts), EMBED_BATCH):
+                        vectors.extend(model.encode(texts[k:k + EMBED_BATCH], batch_size=EMBED_BATCH))
+                        embedded[0] += min(EMBED_BATCH, len(texts) - k)
+                        progress("prepare", lo + (hi - lo) * embedded[0] / max(total[0], 1),
+                                 f"search windows {embedded[0]:,}/{total[0]:,}")
+                        if EMBED_PAUSE_S:
+                            time.sleep(EMBED_PAUSE_S)
+                return vectors
+
+        module = chunk_pieces if part == "openai" else chunk_windows
+        try:
+            result = module.build_book(document_id, log=log.info, reuse_by_hash=info.get("reuse") or {},
+                                       encode=encode, on_plan=lambda n, total=total: total.__setitem__(0, n))
+        except Exception as e:
+            warnings.append(f"prepare ({part}) failed after {embedded[0]:,} vectors: {type(e).__name__}: {e}"[:300])
+            result = {"status": "failed", "embedded_before_failure": embedded[0]}
+        if embedder is not None:
+            result.update({"tokens": embedder.tokens, "cost_usd": embedder.cost_usd,
+                           "model": f"{chunk_pieces.MODEL}:{chunk_pieces.DIMS}"})
+        out[part] = result
+    progress("prepare", 1.0, "preparation finished", force=True)
+    return out
+
+
+def _openai_cost(prepare: dict | None) -> dict:
+    """
+    What the job spent on OpenAI (shown as `openai_cost` on the status link):
+    tokens and dollars actually billed (counted from OpenAI's replies, also when a
+    run failed half way), pieces embedded, and chunks whose pieces were reused for free.
+    """
+    part = (prepare or {}).get("openai") if isinstance(prepare, dict) else None
+    part = part if isinstance(part, dict) else {}
+    from app.langchain.alwaraq_lib import chunk_pieces
+
+    return {
+        "tokens": int(part.get("tokens") or 0),
+        "cost_usd": float(part.get("cost_usd") or 0.0),
+        "pieces_embedded": int(part.get("pieces_embedded") or 0),
+        "chunks_reused": int(part.get("kept") or 0) + int(part.get("copied") or 0),
+        "status": part.get("status", "skipped"),
+        "model": f"{chunk_pieces.MODEL}:{chunk_pieces.DIMS}",
+    }
+
+
+def _prepare_estimate(document_id: str, chunks: list[str], before: dict, warnings: list[str]) -> dict | None:
+    """Dry run: what the OpenAI part would embed and cost for this text."""
+    from app.langchain.alwaraq_lib import book_prep, chunk_pieces
+
+    run, why = book_prep.wanted("openai", bool((before.get("openai") or {}).get("had")))
+    if not run:
+        return {"openai": {"status": "skipped", "reason": why}}
+    try:
+        prepared = set((before.get("openai") or {}).get("reuse") or {})
+        return {"openai": chunk_pieces.estimate(chunks, prepared)}
+    except Exception as e:
+        warnings.append(f"preparation estimate failed: {type(e).__name__}: {e}"[:300])
+        return None
 
 
 def _self_check(document_id: str, chunk_count: int, checks: list[tuple[int, str]]) -> dict:
@@ -568,14 +639,28 @@ def finish(job: dict, prepared: dict, started: float) -> None:
         unchanged = (rows.get("n") == previous.get("chunk_count") and rows.get("lo") == previous.get("chunk_id_min")
                      and rows.get("hi") == previous.get("chunk_id_max"))
 
+    prep_before = _prep_before(document_id, warnings)
     if dry_run:
+        report["prepare_estimate"] = _prepare_estimate(document_id, chunks, prep_before, warnings)
+        est = ((report["prepare_estimate"] or {}).get("openai") or {})
+        report["openai_cost"] = {"estimate": True, "tokens": est.get("tokens_estimate", 0),
+                                 "cost_usd": est.get("cost_usd_estimate", 0.0),
+                                 "pieces_to_embed": est.get("pieces", 0), "chunks_reused": est.get("chunks_reused", 0),
+                                 "model": est.get("model")}
         report.update({"dry_run": True, "would_be_unchanged": unchanged, "seconds": round(time.time() - started, 1)})
         upload_jobs.finish(job_id, "done", report=report, text_hash=prepared["text_hash"],
                            detail="dry run finished: nothing was written")
         return
     if unchanged:
+        # Same text, same chunks: only the preparation may be missing (a book stored
+        # before it existed, or a run that stopped): do what is left of it.
+        report["prepare"] = _prepare_book(document_id, prep_before, progress, warnings)
+        report["openai_cost"] = _openai_cost(report["prepare"])
         report.update({"unchanged": True, "seconds": round(time.time() - started, 1)})
-        upload_jobs.finish(job_id, "unchanged", report=report, text_hash=prepared["text_hash"],
+        worked = any(isinstance(r, dict) and (r.get("embedded_chunks") or r.get("copied"))
+                     for r in report["prepare"].values())
+        extra = {"detail": "the book's text is unchanged; its voice-search preparation was completed"} if worked else {}
+        upload_jobs.finish(job_id, "unchanged", report=report, text_hash=prepared["text_hash"], **extra,
                            chunk_count=previous.get("chunk_count"), chunk_id_min=previous.get("chunk_id_min"),
                            chunk_id_max=previous.get("chunk_id_max"))
         return
@@ -586,7 +671,6 @@ def finish(job: dict, prepared: dict, started: float) -> None:
     report["chunks_embedding_reused"] = reused
 
     # 8. write
-    had_windows, window_reuse = _windows_before(document_id, warnings)
     progress("write", 0.0, "saving the book", force=True)
     lo, hi = _write_chunks(document_id, chunks, vectors)
     progress("write", 0.4, "saving the book details", force=True)
@@ -596,10 +680,12 @@ def finish(job: dict, prepared: dict, started: float) -> None:
         warnings.append(f"book details step failed: {type(e).__name__}: {e}"[:300])
     progress("write", 0.6, "updating the book's profile, card and caches", force=True)
     report["after_write"] = _after_write(document_id, warnings)
-    # Before the self-check, so it tests the search the book is served with.
-    report["windows"] = _rebuild_windows(document_id, had_windows, window_reuse, progress, warnings)
 
-    # 9. self-check
+    # 9. prepare (before the self-check, so it tests the search the book is served with)
+    report["prepare"] = _prepare_book(document_id, prep_before, progress, warnings)
+    report["openai_cost"] = _openai_cost(report["prepare"])
+
+    # 10. self-check
     progress("check", 0.0, "checking the result", force=True)
     check = _self_check(document_id, len(chunks), prepared["checks"])
     report["self_check"] = check
