@@ -60,6 +60,9 @@ class VoiceSettings:
     tts_instructions: str
     idle_timeout_secs: int
     llm_temperature: float = 0.3
+    # Reasoning models (gpt-5*, o*): how long they think before answering. "none"
+    # starts speaking soonest. Empty = not sent. Ignored for other models.
+    llm_reasoning_effort: str = "none"
 
 
 @dataclass(frozen=True)
@@ -104,17 +107,30 @@ def _tts(spec: CallSpec) -> OpenAIRealtimeTTSService:
     return OpenAIRealtimeTTSService(api_key=s.openai_api_key, settings=settings)
 
 
+def is_reasoning_model(model: str) -> bool:
+    """gpt-5* and o-series: max_completion_tokens instead of max_tokens, and a reasoning effort."""
+    m = (model or "").lower()
+    return m.startswith("gpt-5") or (len(m) > 1 and m[0] == "o" and m[1].isdigit())
+
+
 def _llm(spec: CallSpec) -> OpenAILLMService:
     s = spec.settings
-    return OpenAILLMService(
-        api_key=s.openai_api_key,
-        settings=OpenAILLMService.Settings(
+    if is_reasoning_model(s.llm_model):
+        settings = OpenAILLMService.Settings(
+            model=s.llm_model,
+            system_instruction=spec.system_instruction,
+            temperature=s.llm_temperature,
+            max_completion_tokens=s.llm_max_tokens,  # these models reject max_tokens
+            extra={"reasoning_effort": s.llm_reasoning_effort} if s.llm_reasoning_effort else {},
+        )
+    else:
+        settings = OpenAILLMService.Settings(
             model=s.llm_model,
             system_instruction=spec.system_instruction,
             temperature=s.llm_temperature,
             max_tokens=s.llm_max_tokens,
-        ),
-    )
+        )
+    return OpenAILLMService(api_key=s.openai_api_key, settings=settings)
 
 
 async def run_call(connection: SmallWebRTCConnection, spec: CallSpec) -> None:

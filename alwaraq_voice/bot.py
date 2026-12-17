@@ -33,6 +33,7 @@ def voice_settings() -> VoiceSettings:
         openai_api_key=config.OPENAI_API_KEY,
         llm_model=config.LLM_MODEL,
         llm_max_tokens=config.LLM_MAX_TOKENS,
+        llm_reasoning_effort=config.LLM_REASONING_EFFORT,
         stt_model=config.STT_MODEL,
         stt_preroll_secs=config.STT_PREROLL_SECS,
         tts_model=config.TTS_MODEL,

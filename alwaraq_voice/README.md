@@ -182,11 +182,13 @@ Rough cost of a 5-minute call with about 10 questions (prices from third-party l
 |---|---|
 | STT: listener's speech only, about 1.5 min at $0.017/min | about $0.03 |
 | TTS: about 3 min of bot speech | about $0.07 |
-| LLM: about 3.1k input and 110 output tokens per question, `gpt-4.1` | about $0.07 |
+| LLM: about 3.1k input and 120 output tokens per question, `gpt-5.1` (reasoning effort none) | about $0.05 |
 | Query rewrite: about 400 tokens per question, `gpt-4.1-mini` | about $0.003 |
 | OpenAI question embedding (prepared books only) | under $0.001 |
 
-That's about $0.17 per call (about $0.035 per minute). With `ALWARAQ_VOICE_LLM_MODEL=gpt-4.1-mini` the LLM line drops to about $0.015, but that model invented names and stories when the passages did not hold the answer.
+That's about $0.15 per call (about $0.03 per minute).
+
+Answer model, compared on a replayed 12-turn conversation about 2226 (same passages for each; GPT-5 models at reasoning effort none): gpt-5.1 made no mistakes, about $0.005 per answer, 1.19 s median to the first word. gpt-4.1 ($0.007, 1.07 s) agreed with a listener's wrong tribe name; gpt-5.5 was as careful but $0.018 and 1.45 s; gpt-5.2 and gpt-5.4-mini invented a reason for an earlier mistake; gpt-4.1-mini invented names and stories when the passages lacked the answer. Set another with `ALWARAQ_VOICE_LLM_MODEL`.
 
 ## When OpenAI fails
 

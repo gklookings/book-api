@@ -50,9 +50,12 @@ ICE_SERVERS: list[dict] = json.loads(
 
 # ── Models ───────────────────────────────────────────────────────────────────
 OPENAI_API_KEY = _get("OPENAI_API_KEY", "")
-# gpt-4.1: on a replayed 2226 conversation gpt-4.1-mini still invented names and stories
-# when the passages lacked the answer; gpt-4.1 said it could not find it (~5x the token price).
-LLM_MODEL = _get("ALWARAQ_VOICE_LLM_MODEL", "gpt-4.1")
+# gpt-5.1 (reasoning effort "none"): on a replayed 12-turn 2226 conversation it made no
+# mistakes, at a lower token price than gpt-4.1 (which accepted a listener's wrong name)
+# and ~0.1 s later to start speaking. gpt-4.1-mini invented names and stories.
+LLM_MODEL = _get("ALWARAQ_VOICE_LLM_MODEL", "gpt-5.1")
+# For gpt-5* / o* models only: none | minimal | low | medium | high (more = slower to speak).
+LLM_REASONING_EFFORT = _get("ALWARAQ_VOICE_LLM_REASONING_EFFORT", "none")
 LLM_MAX_TOKENS = _int("ALWARAQ_VOICE_LLM_MAX_TOKENS", 400)
 # Empty = Pipecat's default streaming models for OpenAI STT / TTS.
 STT_MODEL = _get("ALWARAQ_VOICE_STT_MODEL", "")
