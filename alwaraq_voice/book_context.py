@@ -29,6 +29,7 @@ class BookContextInjector(_core.KnowledgeContextInjector):
         *,
         search: SearchFn | None = None,
         on_search: Callable[[str, list[Passage], float], Awaitable[None]] | None = None,
+        rewrite=None,
         **kwargs,
     ):
         book_search_fn = search or (lambda book_id, query: book_search.search(book_id, query))
@@ -39,5 +40,8 @@ class BookContextInjector(_core.KnowledgeContextInjector):
             max_history=config.MAX_HISTORY_MESSAGES,
             label=f"[alwaraq-voice] book {book_id}",
             on_search=on_search,
+            rewrite=rewrite,
+            search_many=(lambda queries: book_search.search_many(book_id, queries)) if rewrite else None,
+            rewrite_timeout=config.REWRITE_TIMEOUT_S,
             **kwargs,
         )

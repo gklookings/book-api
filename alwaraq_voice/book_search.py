@@ -375,6 +375,55 @@ def search(book_id: str, query: str, top_k: int | None = None, *, clip_text: boo
     return passages
 
 
+_multi_pool = None
+
+
+def _multi_executor():
+    """Separate from _executor(): each search submits its OpenAI embedding there and waits for it."""
+    global _multi_pool
+    if _multi_pool is None:
+        with _pool_lock:
+            if _multi_pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                _multi_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="voice-multi-search")
+    return _multi_pool
+
+
+def search_many(book_id: str, queries: list[str], top_k: int | None = None) -> list[Passage]:
+    """
+    One search per wording of the question (what was heard, and its rewrites: see
+    query_rewrite.py), run in parallel and merged by reciprocal rank: a passage
+    found by several wordings, or ranked high by one, comes first. Any single
+    wording can miss (a misheard name, a follow-up such as "yes", a language
+    the book does not use); together they rarely do.
+    """
+    seen, wordings = set(), []
+    for q in queries:
+        q = " ".join((q or "").split())
+        if q and q.lower() not in seen:
+            seen.add(q.lower())
+            wordings.append(q)
+    k = top_k or config.TOP_K
+    if len(wordings) <= 1:
+        return search(book_id, wordings[0], k) if wordings else []
+    per_query = max(2 * k, config.MULTI_SEARCH_PER_QUERY)
+    futures = [_multi_executor().submit(search, book_id, q, per_query) for q in wordings]
+    scores: dict[int, float] = {}
+    first: dict[int, Passage] = {}
+    for f in futures:
+        try:
+            found = f.result()
+        except Exception as e:  # one failed wording: the others still count
+            logger.warning(f"[alwaraq-voice] search {book_id}: one wording failed ({type(e).__name__})")
+            continue
+        for rank, p in enumerate(found, 1):
+            scores[p.chunk_id] = scores.get(p.chunk_id, 0.0) + 1.0 / (config.RRF_K + rank)
+            first.setdefault(p.chunk_id, p)
+    best = sorted(scores, key=lambda c: (-scores[c], c))[:k]
+    return [Passage(chunk_id=c, text=first[c].text, score=scores[c]) for c in best]
+
+
 def prewarm(book_id: str, hint: str | None = None) -> None:
     """
     Run one search on the book, so its rows are in the database cache before the

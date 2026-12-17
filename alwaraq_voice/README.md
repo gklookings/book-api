@@ -100,6 +100,12 @@ Build a book's windows (local model, no OpenAI calls). Chunks that already have 
 venv/bin/python -m scripts.alwaraq_build_windows 2226 [more ids] [--dry-run] [--force]
 ```
 
+### Follow-up questions and misheard names
+
+The text searched used to be only what speech recognition heard (plus the previous question). Follow-ups such as "Yes." or "What are those tribes' names?" lost their topic, and misheard names ("Injug book" for Jaghbub, "order" for author) found nothing. Now a small LLM call (`ALWARAQ_VOICE_REWRITE_MODEL`, gpt-4.1-mini, about 1.1 s) reads the last few messages and writes the question as a standalone search, once in the listener's language and once in Arabic ([query_rewrite.py](query_rewrite.py)). The heard text and both rewrites are searched in parallel and merged by reciprocal rank (`book_search.search_many`), so one bad wording cannot hide the passage. If the rewrite fails or takes longer than `ALWARAQ_VOICE_REWRITE_TIMEOUT_S` (2 s), the heard text alone is searched.
+
+On a real 12-turn English conversation about book 2226 (follow-ups, misheard names, a correction), the right passage reached the bot on 3 of 10 answerable turns before and on 9 of 10 with the rewrite (the one miss was found when the listener rephrased on the next turn).
+
 ### Preparing books (v2 upload)
 
 Every v2 upload (`POST /chromadb/v2/upload`) prepares the book for this search: a new book, a re-upload, and a re-upload whose text did not change (state `unchanged`) all go through the step `prepare` (step 9 of 10, after `write`). It builds the OpenAI pieces first (seconds to a few minutes), then the windows (the long part on the server's single core: about 8 windows per chunk). Text that already has vectors is never embedded or paid for again: chunks keep theirs, and after a re-upload unchanged text gets a copy of its old ones. Vectors are saved in batches, so a run that stops keeps what it finished and the next upload does only the rest. A failed part is a warning in the report (`report.prepare`); the book is then searched with what it has.
@@ -176,9 +182,11 @@ Rough cost of a 5-minute call with about 10 questions (prices from third-party l
 |---|---|
 | STT: listener's speech only, about 1.5 min at $0.017/min | about $0.03 |
 | TTS: about 3 min of bot speech | about $0.07 |
-| LLM: about 2.5k input and 70 output tokens per question, `gpt-4.1-mini` | about $0.01 |
+| LLM: about 3.1k input and 110 output tokens per question, `gpt-4.1` | about $0.07 |
+| Query rewrite: about 400 tokens per question, `gpt-4.1-mini` | about $0.003 |
+| OpenAI question embedding (prepared books only) | under $0.001 |
 
-That's about $0.11 per call (about $0.02 per minute).
+That's about $0.17 per call (about $0.035 per minute). With `ALWARAQ_VOICE_LLM_MODEL=gpt-4.1-mini` the LLM line drops to about $0.015, but that model invented names and stories when the passages did not hold the answer.
 
 ## When OpenAI fails
 

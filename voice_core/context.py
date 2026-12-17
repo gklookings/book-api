@@ -21,6 +21,10 @@ from voice_core.passages import Passage
 
 SearchFn = Callable[[str], list[Passage]]
 OnSearch = Callable[[str, list[Passage], float], Awaitable[None]]
+# messages -> standalone search queries (or None to search the plain text only)
+RewriteFn = Callable[[list], "list[str] | str | None"]
+# several wordings of one question -> passages (searched together, merged)
+SearchManyFn = Callable[[list[str]], list[Passage]]
 
 
 def message_text(message) -> str:
@@ -39,6 +43,13 @@ def message_text(message) -> str:
 
 def is_user(message) -> bool:
     return isinstance(message, dict) and message.get("role") == "user"
+
+
+def last_assistant_text(messages: list) -> str:
+    for m in reversed(messages):
+        if isinstance(m, dict) and m.get("role") == "assistant":
+            return message_text(m).strip()
+    return ""
 
 
 def search_text(messages: list, previous_turns: int) -> str:
@@ -66,12 +77,20 @@ class KnowledgeContextInjector(FrameProcessor):
         max_history: int,
         label: str,
         on_search: OnSearch | None = None,
+        rewrite: RewriteFn | None = None,
+        rewrite_timeout: float = 2.0,
+        search_many: SearchManyFn | None = None,
         **kwargs,
     ):
         """
         `label` prefixes the log lines, e.g. "[alwaraq-voice] book 603".
         `previous_turns`: earlier user turns folded into the search text.
         `max_history`: conversation messages sent to the LLM.
+        `rewrite`: optional; turns the conversation into standalone search queries
+        (follow-ups such as "yes" or "those tribes", misheard names). If it fails, returns
+        nothing or takes longer than `rewrite_timeout` seconds, the plain search text is used.
+        `search_many`: searches the plain text and the rewrites together (merged); without it,
+        only the first rewrite is searched.
         """
         super().__init__(**kwargs)
         self._search = search
@@ -83,13 +102,42 @@ class KnowledgeContextInjector(FrameProcessor):
         # The last search, reused when a speculative inference and the confirmed
         # turn ask the same thing.
         self._last: tuple[str, list[Passage]] | None = None
+        self._rewrite = rewrite
+        self._rewrite_timeout = rewrite_timeout
+        self._search_many = search_many
+        self._last_rewrite: tuple[tuple[str, str], list[str]] | None = None
 
-    async def _passages_for(self, query: str) -> list[Passage]:
+    async def _queries_for(self, messages: list, plain: str) -> list[str]:
+        """The wordings to search: the plain text first, then the rewrites (if any)."""
+        if self._rewrite is None:
+            return [plain]
+        key = (plain, last_assistant_text(messages))
+        if self._last_rewrite and self._last_rewrite[0] == key:
+            return self._last_rewrite[1]
+        started = time.perf_counter()
+        try:
+            rewritten = await asyncio.wait_for(asyncio.to_thread(self._rewrite, messages), self._rewrite_timeout)
+        except Exception as e:  # slow or failing rewrite: search with what was said
+            logger.warning(f"{self._label}: query rewrite failed ({type(e).__name__}); using the plain text")
+            rewritten = None
+        if isinstance(rewritten, str):
+            rewritten = [rewritten]
+        rewritten = [q.strip() for q in (rewritten or []) if q and q.strip()]
+        queries = [plain, *rewritten] if self._search_many else (rewritten[:1] or [plain])
+        logger.info(f"{self._label}: search wordings in {time.perf_counter() - started:.2f}s: {queries}")
+        self._last_rewrite = (key, queries)
+        return queries
+
+    async def _passages_for(self, queries: list[str]) -> list[Passage]:
+        query = "\n".join(queries)
         if self._last and self._last[0] == query:
             return self._last[1]
         started = time.perf_counter()
         try:
-            passages = await asyncio.to_thread(self._search, query)
+            if len(queries) > 1 and self._search_many:
+                passages = await asyncio.to_thread(self._search_many, queries)
+            else:
+                passages = await asyncio.to_thread(self._search, queries[0])
         except Exception as e:
             logger.error(f"{self._label}: search failed: {e}")
             passages = []
@@ -113,8 +161,8 @@ class KnowledgeContextInjector(FrameProcessor):
             await self.push_frame(frame, direction)
             return
 
-        query = search_text(messages, self._previous_turns)
-        passages = await self._passages_for(query)
+        queries = await self._queries_for(messages, search_text(messages, self._previous_turns))
+        passages = await self._passages_for(queries)
         context = LLMContext(
             messages=build_messages(messages, self._passages_message(passages), self._max_history),
             tools=frame.context.tools,

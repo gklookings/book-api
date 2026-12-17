@@ -50,7 +50,9 @@ ICE_SERVERS: list[dict] = json.loads(
 
 # ── Models ───────────────────────────────────────────────────────────────────
 OPENAI_API_KEY = _get("OPENAI_API_KEY", "")
-LLM_MODEL = _get("ALWARAQ_VOICE_LLM_MODEL", "gpt-4.1-mini")
+# gpt-4.1: on a replayed 2226 conversation gpt-4.1-mini still invented names and stories
+# when the passages lacked the answer; gpt-4.1 said it could not find it (~5x the token price).
+LLM_MODEL = _get("ALWARAQ_VOICE_LLM_MODEL", "gpt-4.1")
 LLM_MAX_TOKENS = _int("ALWARAQ_VOICE_LLM_MAX_TOKENS", 400)
 # Empty = Pipecat's default streaming models for OpenAI STT / TTS.
 STT_MODEL = _get("ALWARAQ_VOICE_STT_MODEL", "")
@@ -101,6 +103,17 @@ PIECES_EMBED_TIMEOUT_S = _float("ALWARAQ_VOICE_PIECES_EMBED_TIMEOUT_S", 2.5)
 # How long "does this book have pieces?" is remembered (a book prepared while
 # the server runs is picked up after at most this long).
 PIECES_CACHE_S = _int("ALWARAQ_VOICE_PIECES_CACHE_S", 300)
+# Query rewrite (query_rewrite.py): before each search, a small LLM call turns the
+# conversation into one standalone query in the book's language ("Yes." -> "names of
+# the tribes that blocked the camels at Jaghbub"; misheard names fixed). Slower or
+# failing than REWRITE_TIMEOUT_S: the plain text below is searched instead.
+QUERY_REWRITE = _get("ALWARAQ_VOICE_QUERY_REWRITE", "on").strip().lower() not in ("0", "off", "false", "no")
+REWRITE_MODEL = _get("ALWARAQ_VOICE_REWRITE_MODEL", "gpt-4.1-mini")
+REWRITE_TIMEOUT_S = _float("ALWARAQ_VOICE_REWRITE_TIMEOUT_S", 2.0)
+REWRITE_HISTORY_MESSAGES = _int("ALWARAQ_VOICE_REWRITE_HISTORY_MESSAGES", 6)
+REWRITE_ASSISTANT_CHARS = _int("ALWARAQ_VOICE_REWRITE_ASSISTANT_CHARS", 400)
+# Results taken from each wording before they are merged (book_search.search_many).
+MULTI_SEARCH_PER_QUERY = _int("ALWARAQ_VOICE_MULTI_SEARCH_PER_QUERY", 8)
 # Earlier user turns folded into the search text, so a follow-up such as
 # "and what happened to him after that?" still finds the right passages.
 SEARCH_PREVIOUS_TURNS = _int("ALWARAQ_VOICE_SEARCH_PREVIOUS_TURNS", 1)

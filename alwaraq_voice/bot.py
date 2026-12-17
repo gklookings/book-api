@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
 
-from alwaraq_voice import book_search, config, prompts
+from alwaraq_voice import book_search, config, prompts, query_rewrite
 from alwaraq_voice.book_context import BookContextInjector
 from voice_core.call import STOP_SPEAKING, CallSpec, VoiceSettings
 from voice_core.call import run_call as _run_core_call
@@ -60,7 +60,12 @@ def call_spec(call: CallSettings) -> CallSpec:
             "author": call.author,
             "greeting": call.greeting,
         },
-        make_context_injector=lambda on_search: BookContextInjector(call.book_id, on_search=on_search),
+        make_context_injector=lambda on_search: BookContextInjector(
+            call.book_id,
+            on_search=on_search,
+            rewrite=(query_rewrite.make_rewriter(call.title or None, call.author or None, call.book_id)
+                     if config.QUERY_REWRITE else None),
+        ),
         search_event="book-search",
         log_tag="[alwaraq-voice]",
         log_extra={"book": call.book_id},
