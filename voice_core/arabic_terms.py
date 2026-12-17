@@ -83,11 +83,22 @@ def stem(word: str) -> str:
     return w
 
 
+def _escape(term: str) -> str:
+    """
+    re.escape, except that a final ه of a 4+-letter Arabic word also matches ت:
+    a word ending in ة (folded to ه) writes it ت when an ending is attached
+    («ناقة» → «كناقتك»، «مدينة» → «مدينتهم»).
+    """
+    if _ARABIC_ONLY_RE.match(term) and len(term) >= 4 and term.endswith("ه"):
+        return re.escape(term[:-1]) + "[هت]"
+    return re.escape(term)
+
+
 def pattern(term: str) -> str:
     """POSIX regex for `term`: a 3-letter Arabic stem also matches its plural forms."""
     if _ARABIC_ONLY_RE.match(term) and len(term) == 3:
         return _LONG_VOWELS.join(term)
-    return re.escape(term)
+    return _escape(term)
 
 
 def is_cased(term: str) -> bool:
@@ -129,7 +140,7 @@ def question_phrases(text: str, max_phrases: int = 3) -> list[str]:
         sa, sb = stem(a), stem(b)
         if not (_ARABIC_ONLY_RE.match(sa) and _ARABIC_ONLY_RE.match(sb)) or min(len(sa), len(sb)) < 3:
             continue
-        p = re.escape(sa) + _PHRASE_JOIN + re.escape(sb)
+        p = _escape(sa) + _PHRASE_JOIN + _escape(sb)
         if p not in out:
             out.append(p)
         if len(out) >= max_phrases:

@@ -162,3 +162,15 @@ def test_phrases_and_cap_are_sent(monkeypatch, fake_embed):
     book_search.search("94", "لماذا سمي وادي موسى بهذا الاسم؟")
     assert captured["kmax"] == config.KEYWORD_MAX_CHUNKS
     assert any("موسي" in v for k, v in captured.items() if k.startswith("p") and "\\s+" in str(v))
+
+
+def test_taa_marbuta_word_matches_its_form_with_an_ending():
+    import re
+
+    # «الناقة» in the question, «كناقتك» in the book (2226: «صديقك كناقتك تعطيك اليوم لبناً»)
+    text = arabic_terms.normalize("صديقك كناقتك تعطيك اليوم لبناً")
+    q = "ما المثل البدوي عن الصديق والناقة؟"
+    assert re.search(arabic_terms.pattern("ناقه"), text)
+    assert any(re.search(p, text) for p in arabic_terms.question_phrases(q, 3))
+    assert re.search(arabic_terms.pattern("ناقه"), arabic_terms.normalize("ركب الناقة"))  # plain form still matches
+    assert arabic_terms.pattern("وجه") == "و[اوي]?ج[اوي]?ه"  # 3-letter stems unchanged

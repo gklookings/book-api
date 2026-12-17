@@ -86,6 +86,9 @@ class OpenAIEmbedder:
 def _retryable(e: Exception) -> bool:
     import openai
 
+    # Out of money (spend limit or no credit) is a 429 too, but waiting does not help: stop at once.
+    if getattr(e, "code", None) in ("insufficient_quota", "api_key_spend_limit_exceeded", "billing_hard_limit_reached"):
+        return False
     if isinstance(e, (openai.RateLimitError, openai.APIConnectionError, openai.APITimeoutError,
                       openai.InternalServerError)):
         return True

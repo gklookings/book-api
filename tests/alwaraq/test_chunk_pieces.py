@@ -83,6 +83,20 @@ class EmbedderTest(unittest.TestCase):
         self.assertEqual(len(fake.calls), 2)
         sleep.assert_called_once()
 
+    def test_spend_limit_is_not_retried(self):
+        import httpx
+        import openai
+
+        response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/embeddings"))
+        error = openai.RateLimitError("limit", response=response,
+                                      body={"code": "api_key_spend_limit_exceeded", "type": "insufficient_quota"})
+        fake = _FakeEmbeddings(fail_first=error)
+        emb = self._embedder(fake)
+        with mock.patch.object(chunk_pieces.time, "sleep") as sleep, self.assertRaises(openai.RateLimitError):
+            emb(["a"])
+        self.assertEqual(len(fake.calls), 1)
+        sleep.assert_not_called()
+
     def test_a_bad_request_is_not_retried(self):
         fake = _FakeEmbeddings(fail_first=ValueError("bad input"))
         emb = self._embedder(fake)
